@@ -1,0 +1,161 @@
+// Browser regression for the B extraction; does not sample performance.
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+import { createServer } from "vite";
+
+const server = await createServer({ server: { host: "127.0.0.1", hmr: false, watch: null } });
+await server.listen();
+let browser;
+const results = [];
+try {
+  browser = await chromium.launch({ args: ["--use-angle=default", "--ignore-gpu-blocklist", "--enable-gpu-rasterization"] });
+  const page = await browser.newPage({
+    viewport: { width: 800, height: 450 },
+  });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", message => {
+    if (message.type() === "error") console.error(message.text());
+  });
+  await page.goto(
+    `${server.resolvedUrls.local[0]}reference/performance.html`,
+  );
+  await page.waitForFunction(() => window.bench, null, { timeout: 60000 });
+  results.push(
+    ...(await page.evaluate(async () => {
+      await bench.prepare("static", { quality: { shadows: 1024 } });
+      const scene = bench.scene,
+        canvas = scene.renderer.domElement,
+        checks = [];
+      const record = (name, passed) =>
+        checks.push({ name, passed: Boolean(passed) });
+      const pick = scene.pickCell.bind(scene);
+      const events = [];
+      scene.pickCell = (x, y) => {
+        events.push([x, y]);
+        return pick(x, y);
+      };
+      const move = (x, y) =>
+        canvas.dispatchEvent(
+          new PointerEvent("pointermove", {
+            clientX: x,
+            clientY: y,
+            pointerType: "mouse",
+          }),
+        );
+      move(400, 210);
+      move(410, 220);
+      move(420, 230);
+      record("hover waits for next update", events.length === 0);
+      bench.draw();
+      record(
+        "hover samples only latest pointer once",
+        events.length === 1 && events[0][0] === 420 && events[0][1] === 230,
+      );
+      move(430, 240);
+      canvas.dispatchEvent(new PointerEvent("pointerleave"));
+      bench.draw();
+      record(
+        "pointer leave clears pending hover",
+        events.length === 1 && scene.hoverCell === null,
+      );
+      move(440, 250);
+      scene.cancelPointer();
+      bench.draw();
+      record("pointer cancellation clears pending hover", events.length === 1);
+      scene.pickCell = pick;
+
+      await bench.prepare("static", { quality: { shadows: 1024 } });
+      let shadowUpdates = 0;
+      const observeShadow = () => {
+        const shadow = scene.renderer.shadowMap,
+          renderShadow = shadow.render;
+        shadow.render = function (...args) {
+          if (this.enabled && this.needsUpdate) shadowUpdates++;
+          return renderShadow.apply(this, args);
+        };
+        return () => {
+          shadow.render = renderShadow;
+        };
+      };
+      let stopObserving = observeShadow();
+      scene.labelTexture.needsUpdate = true;
+      bench.draw();
+      record("texture-only redraw reuses shadow map", shadowUpdates === 0);
+      const loss = scene.renderer
+        .getContext()
+        .getExtension("WEBGL_lose_context");
+      if (!loss)
+        throw new Error("WEBGL_lose_context is required for this regression");
+      stopObserving();
+      // Drain queued draws before timing context recreation on software WebGL.
+      const gl = scene.renderer.getContext();
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+      await new Promise((resolve, reject) => {
+        const timeout = setTimeout(
+          () => reject(new Error("WebGL restoration timed out")),
+          60000,
+        );
+        canvas.addEventListener(
+          "webglcontextrestored",
+          () => {
+            clearTimeout(timeout);
+            resolve();
+          },
+          { once: true },
+        );
+        canvas.addEventListener(
+          "webglcontextlost",
+          (event) => {
+            event.preventDefault();
+            setTimeout(() => loss.restoreContext(), 50);
+          },
+          { once: true },
+        );
+        loss.loseContext();
+      });
+      // Three replaces renderer.shadowMap during context restoration.
+      stopObserving = observeShadow();
+      bench.draw();
+      record("context restore invalidates shadow cache", shadowUpdates > 0);
+      const restored = shadowUpdates;
+      scene.labelTexture.needsUpdate = true;
+      bench.draw();
+      record("shadow reuse resumes after restore", shadowUpdates === restored);
+
+      // prepare advances the model without drawing, then resumes real frames.
+      await bench.prepare("detail", { quality: { shadows: 1024 } });
+      record("detail warm-up keeps pending shadow updates", shadowUpdates > restored);
+      stopObserving();
+      record(
+        "detail draws with shared packed depth",
+        scene.ao.normalRenderTarget.depthBuffer &&
+          scene.ao.normalRenderTarget.textures.length === 2,
+      );
+      record(
+        "shadow-only mesh restored after AO and colour passes",
+        scene.shadowCoverage.mesh.visible &&
+          scene.shadowCoverage.mesh.count > 0,
+      );
+      record(
+        "AO fullscreen targets have no redundant depth",
+        !scene.ao.ssaoRenderTarget.depthBuffer &&
+          !scene.ao.blurRenderTarget.depthBuffer,
+      );
+      record(
+        "each visible instance maps to its original archive cell",
+        scene.drawnCells.length === scene.instances[0].count &&
+          scene.drawnCells.length > 0 &&
+          scene.drawnCells.length < scene.shadowCoverage.mesh.count &&
+          scene.drawnCells.every(cell => scene.cells.includes(cell)),
+      );
+      return checks;
+    })),
+  );
+  console.log(JSON.stringify({ checks: results, pageErrors: errors }, null, 2));
+  for (const result of results) assert.equal(result.passed, true, result.name);
+  assert.deepEqual(errors, []);
+} finally {
+  await browser?.close();
+  await server.close();
+}

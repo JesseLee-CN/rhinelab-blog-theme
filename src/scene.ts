@@ -8,7 +8,8 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { SMAAPass } from "three/addons/postprocessing/SMAAPass.js";
 // 上游 51ba3b0「保持画质的性能优化」：同帧阴影复用、共享实例缓冲与变化区间上传、
-// 静止画面复用、AO 与景深共享深度。三个模块逐字节取自上游，未作改动。
+// 静止画面复用、AO 与景深共享深度。PR #16 补充视锥裁剪与独立投影。
+import { ArchiveDrawCoverage, ArchiveShadowCoverage } from "./archive-draw-coverage";
 import { InstanceUpdates } from "./instance-updates";
 import { RenderState } from "./render-state";
 import { SharedDepthAO, SharedDepthBokeh } from "./shared-depth";
@@ -69,6 +70,11 @@ export class ArchiveScene {
   private matrixUpdates?: InstanceUpdates;
   private themeUpdates?: InstanceUpdates;
   private renderState = new RenderState();
+  private shadowState = new RenderState();
+  private drawCoverage = new ArchiveDrawCoverage();
+  private shadowCoverage!: ArchiveShadowCoverage;
+  private drawnCells: ArchiveCell[] = [];
+  private flushHover = () => {};
   private renderedFrames = 0;
   private reusedFrames = 0;
   private model = new THREE.Group();
@@ -182,9 +188,10 @@ export class ArchiveScene {
       "三维研究档案阵列，点击选择，左右拖动切列，上下拖动或滚轮切换列内档案",
     );
     container.appendChild(this.renderer.domElement);
-    this.renderer.domElement.addEventListener("webglcontextrestored", () =>
-      this.renderState.invalidate(),
-    );
+    this.renderer.domElement.addEventListener("webglcontextrestored", () => {
+      this.renderState.invalidate();
+      this.shadowState.invalidate();
+    });
     this.scene.background = new THREE.Color("#eae5e1");
     // 世界矩阵在每次模拟结束后统一更新一次；渲染通道复用同一批矩阵。
     this.scene.matrixWorldAutoUpdate = false;
@@ -386,6 +393,8 @@ export class ArchiveScene {
       this.instances.push(inst);
       this.scene.add(inst);
     }
+    this.shadowCoverage = new ArchiveShadowCoverage(this.instances.find(mesh => mesh.castShadow)!);
+    this.scene.add(this.shadowCoverage.mesh);
     this.labelCanvas.width = 1024;
     this.labelCanvas.height = 440;
     this.labelTexture = new THREE.CanvasTexture(this.labelCanvas);
@@ -798,7 +807,7 @@ export class ArchiveScene {
       true,
     )[0];
     if (!hit) return null;
-    if (hit.instanceId !== undefined) return { ...this.cells[hit.instanceId] };
+    if (hit.instanceId !== undefined) return { ...this.drawnCells[hit.instanceId] };
     let object: THREE.Object3D | null = hit.object;
     while (object) {
       const copy = this.outgoing.find((o) => o.group === object);
@@ -882,7 +891,11 @@ export class ArchiveScene {
     let wheelTotal = 0,
       wheelTime = 0;
     const pointers = new Set<number>();
-    const hover = (e: PointerEvent) => {
+    let pendingHover: PointerEvent | null = null;
+    this.flushHover = () => {
+      const e = pendingHover;
+      pendingHover = null;
+      if (!e) return;
       if (
         e.pointerType !== "mouse" ||
         !this.canBrowse() ||
@@ -899,6 +912,7 @@ export class ArchiveScene {
       canvas.style.cursor = cell ? "pointer" : "grab";
     };
     const reset = () => {
+      pendingHover = null;
       const id = activePointer;
       activePointer = null;
       this.dragging = false;
@@ -946,6 +960,7 @@ export class ArchiveScene {
     canvas.addEventListener("pointerdown", (e) => {
       if (e.pointerType === "mouse" && e.button !== 0) return;
       if (!this.canBrowse() && !this.canInspect) return;
+      pendingHover = null;
       pointers.add(e.pointerId);
       if (pointers.size > 1) {
         cancelled = true;
@@ -973,7 +988,7 @@ export class ArchiveScene {
     canvas.addEventListener("pointermove", (e) => {
       if (activePointer !== null && e.pointerId !== activePointer) return;
       if (activePointer === null) {
-        hover(e);
+        pendingHover = e;
         return;
       }
       if (cancelled) return;
@@ -1032,6 +1047,7 @@ export class ArchiveScene {
       }
     });
     canvas.addEventListener("pointerleave", () => {
+      pendingHover = null;
       this.pointer.set(0, 0);
       this.setHover(null);
     });
@@ -1095,6 +1111,7 @@ export class ArchiveScene {
     this.last = time;
     this.clock = time;
     if (!this.loaded) return;
+    this.flushHover();
     this.theme.beginFrame();
     themeEnvironment(this.scene, this.renderer, this.themeAmount);
     const blend = 1 - Math.exp(-dt * (this.motion.selectionTransition ? 2.8 : 35));
@@ -1205,7 +1222,7 @@ export class ArchiveScene {
       this.targetDetail || this.returnY !== null || aligningCopy ? 0 : 1,
       1 - Math.exp(-dt * 8),
     );
-    const field = (row: number, lane: number) => {
+    const calculateField = (row: number, lane: number) => {
       if (cinematic)
         return cinematicField(
           row,
@@ -1244,6 +1261,20 @@ export class ArchiveScene {
         settlingWave(distance, 26.56) *
           columnStrength(lane, this.laneFocus.value)
       );
+    };
+    // 相邻卡片的斜率共享半行采样点。只在当前模拟帧内复用。
+    const fieldCache = new Map<number, Map<number, number>>();
+    const field = (row: number, lane: number) => {
+      let values = fieldCache.get(lane);
+      if (!values) {
+        values = new Map();
+        fieldCache.set(lane, values);
+      }
+      const previous = values.get(row);
+      if (previous !== undefined) return previous;
+      const value = calculateField(row, lane);
+      values.set(row, value);
+      return value;
     };
     const selectedBase = chosen.y + field(selectedRow, selectedLane);
     if (!cinematic) {
@@ -1342,44 +1373,13 @@ export class ArchiveScene {
       // The new file causes the wave: finish most of its rise and let nearby
       // outgoing files get below it before starting the outward pulse.
       if (this.lift.value >= 0.35 && this.returnY === null && oldCardsLower) {
-        if (this.motion.selectionWave) this.emitPulse(this.pendingPulse);
+        if (this.motion.selectionWave) {
+          this.emitPulse(this.pendingPulse);
+          fieldCache.clear();
+        }
         this.pendingPulse = null;
       }
     }
-    // Resolve returning copies before restoring their array instances, avoiding
-    // a missing file for one frame at the ownership handoff.
-    const hidden = new Set(this.outgoing.map((o) => cellKey(o.cell)));
-    hidden.add(cellKey(this.selectedCell));
-    this.matrixUpdates ??= new InstanceUpdates(this.instances[0].instanceMatrix);
-    if (this.themeAttribute)
-      this.themeUpdates ??= new InstanceUpdates(this.themeAttribute);
-    for (let i = 0; i < this.positions.length; i++) {
-      const p = this.positions[i];
-      const { row, lane } = this.cells[i];
-      this.themeUpdates?.scalar(i, this.theme.sample(this.cells[i], time));
-      const slope = field(row + 0.5, lane) - field(row - 0.5, lane);
-      this.dummy.position.set(
-        p.x - trackX,
-        p.y + field(row, lane) + hoverLift(this.cells[i]),
-        p.z + entryZ + this.rail.value,
-      );
-      this.dummy.rotation.set(slope * 0.024 * (1 - detail), 0, 0);
-      this.dummy.scale.setScalar(
-        hidden.has(cellKey(this.cells[i])) ||
-          ((cinematic || !this.looping) && i >= 160)
-          ? 0
-          : 1,
-      );
-      this.dummy.updateMatrix();
-      this.matrixUpdates!.set(i * 16, this.dummy.matrix.elements);
-    }
-    const instancesChanged = this.instances[0].count !== this.positions.length;
-    const matricesChanged = this.matrixUpdates.commit();
-    for (const inst of this.instances) inst.count = this.positions.length;
-    // 拾取只用第一份实例表面；仅在变换或数量变化时重算包围球。
-    if (matricesChanged || instancesChanged || !this.instances[0].boundingSphere)
-      this.instances[0].computeBoundingSphere();
-    this.themeUpdates?.commit();
     this.appearance.setTheme(this.model, this.theme.sample(this.selectedCell, time));
     this.model.position.set(
       chosen.x - trackX,
@@ -1557,6 +1557,43 @@ export class ArchiveScene {
 
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
+
+    // 保留完整阵列投影，只压缩主画面和拾取共用的实例索引。
+    const hidden = new Set(this.outgoing.map((o) => cellKey(o.cell)));
+    hidden.add(cellKey(this.selectedCell));
+    this.drawCoverage.update(this.camera);
+    this.shadowCoverage.begin();
+    this.drawnCells.length = 0;
+    this.matrixUpdates ??= new InstanceUpdates(this.instances[0].instanceMatrix);
+    if (this.themeAttribute)
+      this.themeUpdates ??= new InstanceUpdates(this.themeAttribute);
+    for (let i = 0; i < this.positions.length; i++) {
+      const cell = this.cells[i];
+      if (hidden.has(cellKey(cell)) || ((cinematic || !this.looping) && i >= 160)) continue;
+      const { row, lane } = cell;
+      const p = this.positions[i];
+      const x = p.x - trackX;
+      const y = p.y + field(row, lane) + hoverLift(cell);
+      const z = p.z + entryZ + this.rail.value;
+      const slope = field(row + 0.5, lane) - field(row - 0.5, lane);
+      this.dummy.position.set(x, y, z);
+      this.dummy.rotation.set(slope * 0.024 * (1 - detail), 0, 0);
+      this.dummy.updateMatrix();
+      this.shadowCoverage.add(this.dummy.matrix);
+      if (!this.drawCoverage.contains(x, y, z)) continue;
+      const index = this.drawnCells.length;
+      this.drawnCells.push(cell);
+      this.themeUpdates?.scalar(index, this.theme.sample(cell, time));
+      this.matrixUpdates.set(index * 16, this.dummy.matrix.elements);
+    }
+    const instancesChanged = this.instances[0].count !== this.drawnCells.length;
+    const matricesChanged = this.matrixUpdates.commit();
+    const shadowsChanged = this.shadowCoverage.commit();
+    for (const inst of this.instances) inst.count = this.drawnCells.length;
+    if (matricesChanged || instancesChanged || !this.instances[0].boundingSphere)
+      this.instances[0].computeBoundingSphere();
+    this.themeUpdates?.commit();
+
     let neighborTop = -Infinity;
     const lane = selectedLane,
       row = selectedRow;
@@ -1603,7 +1640,7 @@ export class ArchiveScene {
     const state = this.renderState;
     this.scene.updateMatrixWorld();
     // 实例缓冲变化本身就说明画面变了：忙碌帧跳过材质快照，等画面稳定再采样。
-    if (matricesChanged || cinematic) {
+    if (matricesChanged || shadowsChanged || instancesChanged || cinematic) {
       state.invalidate();
     } else {
       state.begin();
@@ -1664,8 +1701,19 @@ export class ArchiveScene {
       }
     }
     this.renderedFrames++;
-    // 主画面通道内生成一次阴影，后续 AO/景深通道复用同一份阴影贴图。
-    this.renderer.shadowMap.needsUpdate = true;
+    const shadow = this.shadowState;
+    shadow.begin();
+    shadow.add(this.light.shadow.mapSize.x, Number(this.renderer.shadowMap.enabled));
+    shadow.floats(...this.light.matrixWorld.elements, ...this.light.target.matrixWorld.elements);
+    this.scene.traverseVisible(object => {
+      if (!(object instanceof THREE.Mesh) || !object.castShadow) return;
+      shadow.add(object.id, object.geometry.id);
+      shadow.floats(...object.matrixWorld.elements);
+      if (object instanceof THREE.InstancedMesh) shadow.add(object.count, object.instanceMatrix.version);
+    });
+    // 跳过实际绘制的模拟帧不能清除尚未提交的阴影更新。由 Three 在绘制后复位。
+    const shadowMap = this.renderer.shadowMap;
+    shadowMap.needsUpdate = shadow.end() || this.light.shadow.needsUpdate || shadowMap.needsUpdate;
     this.composer.render();
   }
   projectCard(x: number, y: number) {
