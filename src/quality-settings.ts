@@ -27,7 +27,7 @@ function range(
 export function qualityMarkup(quality: RenderQuality) {
   const preset = matchingPreset(quality);
   return `<section class="quality-settings" aria-label="画质设置">
-    <div class="quality-heading"><h3>RENDER QUALITY <span>渲染画质</span></h3><select id="quality-preset" aria-label="画质预设">${(Object.keys(presetLabels) as QualityPreset[]).map((key) => `<option value="${key}" ${preset === key ? "selected" : ""}>${presetLabels[key]}</option>`).join("")}<option value="custom" disabled ${preset === "custom" ? "selected" : ""}>自定义</option></select></div>
+    <div class="quality-heading"><h3>RENDER QUALITY <span>渲染画质</span></h3><select id="quality-preset" aria-label="画质预设">${(Object.keys(presetLabels) as QualityPreset[]).map((key) => `<option value="${key}" ${preset === key ? "selected" : ""}>${presetLabels[key]}</option>`).join("")}${preset === "custom" ? '<option value="custom" disabled selected>自定义</option>' : ""}</select></div>
     <p class="quality-summary" id="quality-summary" aria-live="polite"></p>
     <details class="quality-advanced"><summary>精细设置 <span>清晰度 / 材质 / 阴影</span></summary><div class="quality-grid">
     ${range(quality, "scale", "渲染比例", "相对屏幕像素，受密度上限限制；高比例改善细线", 50, 200)}
@@ -95,7 +95,16 @@ export function qualityMarkup(quality: RenderQuality) {
 export function syncQualityUI(quality: RenderQuality) {
   const preset = document.querySelector<HTMLSelectElement>("#quality-preset");
   if (!preset) return;
-  preset.value = matchingPreset(quality);
+  const value = matchingPreset(quality);
+  const custom = preset.querySelector('option[value="custom"]');
+  if (value === "custom" && !custom) {
+    const option = new Option("自定义", "custom");
+    option.disabled = true;
+    preset.add(option);
+  } else if (value !== "custom") {
+    custom?.remove();
+  }
+  preset.value = value;
   document
     .querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-quality]")
     .forEach((control) => {
