@@ -144,12 +144,30 @@ git remote -v
 - 本模板没有 wallpaper / workbench / PWA 等实验功能，因此与它们相关的动效键在界面上仍可用并保存，
   但不会作用于这些不存在的功能。
 
+## 7.2 Web 渲染和交互
+
+[上游 PR #16](https://github.com/LBEILC/RhineLabUI/pull/16) 提取了 PacificSauryMan 的
+[PR #15](https://github.com/LBEILC/RhineLabUI/pull/15)（`257e939`）中的 Web 渲染优化。
+原始视觉、模型、场景、动画和原创环境音归 LBEILC / RhineLabUI。原 PR 注明 DSH 适配、
+性能优化与 PR 准备有 OpenAI Codex 协助。沿用 MIT 许可，本站只采用 Web 部分。
+
+本站保留 9×32 的循环池和开场的 160 个位置。相机更新后按视锥压缩绘制实例，拾取按
+`drawnCells` 反查卡片，屏外卡片仍参与投影。切换时，正在抽出或归位的独立模型不在
+阵列里重复绘制。只有未拖动时的鼠标悬停合并到下一帧，拖动、松开和阅读层输入隔离沿用本站逻辑。
+阴影贴图按投影物和灯光变化更新，WebGL 恢复会同时使画面缓存和阴影缓存失效。
+
+- `npm run check:render-updates` 检查实例更新、视锥边缘、阴影、波形与 AO 深度。
+- `npm run check:render-browser` 使用 Playwright Chromium 和临时 Vite 服务验证拾取和上下文恢复。
+- `npm run dev:reference` 后访问 `/reference/audio-check.html`，运行音频检查，覆盖带有和缺少
+  `cancelAndHoldAtTime` 的电平变化。
+- `npm run check:pwa-redirect` 用临时 HTTP 服务验证目录首页缓存及旧重定向响应。正式构建仍关闭 PWA。
+
 ## 8. 同步锚点与记录
 
 | 项 | 值 |
 | --- | --- |
-| 最近已同步的上游提交 | `6185da2`（细粒度动效与许可范围调整） |
-| 已评估的上游范围 | `d9ecb6c..6185da2`（17 个提交、34 个文件），动效部分已全部落地 |
+| 最近已同步的上游提交 | `af8563b`（手柄支持合入前） |
+| 已评估的上游范围 | `6185da2..12cc5e4`（18 个提交、23 个文件），下次对比从 `12cc5e4` 开始，继续排除手柄依赖 |
 
 **同步记录**
 
@@ -158,3 +176,4 @@ git remote -v
 | 2026-09-13 | `51ba3b0`、`65fc700`、`d9ecb6c` | 渲染复用（同帧阴影、共享实例矩阵与变化区间上传、静止画面复用、AO/景深共享深度）与模型精度对照页 | — |
 | 2026-09-13 | `8799b03` | 开场固定短语与角落品牌的描边图形；身份图形改用上游 `JOYCE MOORE` | 上游 MyFonts webfont 授权相关部分（本站不持有该授权） |
 | 2026-09-24 | `d9ecb6c..6185da2` | **已全量采纳**：`src/motion-preferences.ts`（逐字节取上游）、`main.ts` 逐键面板与 32 处 `motionActive(key)`、`scene.ts` 阵列侧逐键接入、`model-viewer.ts` 的 `setMotion()`、`style.css` 动效样式、`scripts/check-motion-preferences.mjs`、许可范围调整（MIT 覆盖原创素材）。**已按流程同步到私有仓库并发布上线** | Cloudflare Pages 部署（5 个提交）及其脚本与文档；依赖 wallpaper / workbench 的上游脚本；上游动效验证文档（属开发过程记录，已整理进 §7.1） |
+| 2026-12-14 | `6185da2..af8563b` | Web 渲染优化、弹窗链接焦点循环、自定义画质、Firefox 音频和缓存首页重定向修复。固定顶栏沿用本站已适配阅读器的实现 | `af8563b..12cc5e4` 的手柄支持及配套改动、上游专用维护与部署记录 |
