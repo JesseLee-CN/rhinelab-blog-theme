@@ -21,7 +21,7 @@ assert.equal(records.length, 40);
 const slots = new Set();
 for (let lane = 0; lane < archiveColumns.length; lane++) {
   const files = columnFiles(lane);
-  assert.equal(files.length, 8, "Every column has eight readable files");
+  assert.equal(files.length, 8, "Every column has eight display slots");
   for (const index of files) {
     const location = fileLocation(index);
     assert.equal(location.lane, lane);
@@ -29,8 +29,12 @@ for (let lane = 0; lane < archiveColumns.length; lane++) {
     assert.ok(location.row >= 0 && location.row < 32);
     slots.add(location.slot);
     const record = records[index];
-    assert.ok(record.abstract.length > 70);
-    assert.equal(record.findings.length, 3);
+    // Film labels use the display slot number. Repeated posts keep their own URL.
+    assert.equal(record.displayNumber, index + 1);
+    assert.equal(record.id, "X-" + String(index + 1).padStart(3, "0"));
+    assert.ok(record.abstract.trim().length > 0);
+    assert.deepEqual(record.findings, [record.abstract]);
+    assert.equal(record.source, new URL(record.href, record.source).href);
     assert.ok(new URL(record.source).protocol === "https:");
   }
 }

@@ -15,7 +15,7 @@ try {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", message => {
-    if (message.type() === "error") console.error(message.text());
+    if (message.type() === "error") errors.push(message.text());
   });
   await page.goto(
     `${server.resolvedUrls.local[0]}reference/performance.html`,
@@ -149,6 +149,22 @@ try {
           scene.drawnCells.length < scene.shadowCoverage.mesh.count &&
           scene.drawnCells.every(cell => scene.cells.includes(cell)),
       );
+      const stats = scene.getStats();
+      record("Film loads the Visit rack, shell and rotors", stats.lighting && stats.hero && stats.stock && stats.rotors);
+      scene.setMode("hidden");
+      scene.select(0);
+      const frame = f => scene.update(scene.clock + 1 / 25, { time: f / 25 - 5, reveal: 1, zoom: 0, lift: 0 });
+      frame(711);
+      record("opening uses a lit rack within the instance pool",
+        !scene.model.visible && scene.drawnCells.length > 0 &&
+        scene.shadowCoverage.mesh.count <= scene.instances[0].instanceMatrix.count);
+      frame(770);
+      record("flare hands the selected tray to the inspection model", scene.model.visible &&
+        !scene.drawnCells.some(c => c.lane === scene.selectedCell.lane && c.row === scene.selectedCell.row));
+      scene.setMode("archive");
+      bench.draw();
+      record("interactive picking returns to the loop pool", scene.drawnCells.length > 0 &&
+        scene.drawnCells.every(cell => scene.cells.includes(cell)));
       return checks;
     })),
   );
