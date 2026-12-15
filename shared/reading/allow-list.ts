@@ -124,6 +124,7 @@ export const ALLOWED_CLASSES: ReadonlySet<string> = new Set([
   "toc-sub",
   "prose",
   "reader-prose",
+  "table-scroll",
   "astro-code",
   "shiki",
   "github-dark",
