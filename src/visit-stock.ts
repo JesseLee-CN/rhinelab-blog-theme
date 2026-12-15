@@ -90,12 +90,15 @@ export class VisitStock {
     this.update(null);
   }
 
-  update(frame: number | null) {
+  update(frame: number | null, overview = 0) {
     const t = THREE.MathUtils.clamp(((frame ?? 900) - 756) * .5, 0, 134);
     const a = this.data.samples[Math.floor(t)], b = this.data.samples[Math.ceil(t)];
-    for (let i = 0; i < this.nodes.length; i++)
-      this.nodes[i] = THREE.MathUtils.lerp(a[i], b[i], t % 1);
-    this.opening.value = frame === null ? 0 : 1;
+    const rest = this.data.samples[(900 - 756) / 2];
+    for (let i = 0; i < this.nodes.length; i++) {
+      const value = THREE.MathUtils.lerp(a[i], b[i], t % 1);
+      this.nodes[i] = THREE.MathUtils.lerp(value, rest[i], overview);
+    }
+    this.opening.value = frame === null ? 0 : 1 - overview;
   }
 
   // Preserve the rigid web model. Match the projected top of Film's scaled

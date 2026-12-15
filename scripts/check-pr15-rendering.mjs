@@ -23,6 +23,7 @@ try {
   await page.waitForFunction(() => window.bench, null, { timeout: 60000 });
   results.push(
     ...(await page.evaluate(async () => {
+      bench.scene.warmupFilm();
       await bench.prepare("static", { quality: { shadows: 1024 } });
       const scene = bench.scene,
         canvas = scene.renderer.domElement,
@@ -153,7 +154,11 @@ try {
       record("Film loads the Visit rack, shell and rotors", stats.lighting && stats.hero && stats.stock && stats.rotors);
       scene.setMode("hidden");
       scene.select(0);
-      const frame = f => scene.update(scene.clock + 1 / 25, { time: f / 25 - 5, reveal: 1, zoom: 0, lift: 0 });
+      const { overviewBlend } = await import("/src/film-motion.ts");
+      const frame = f => {
+        const time = f / 25 - 5;
+        scene.update(scene.clock + 1 / 25, { time, overview: overviewBlend(time), reveal: 1, zoom: 0, lift: 0 });
+      };
       frame(711);
       record("opening uses a lit rack within the instance pool",
         !scene.model.visible && scene.drawnCells.length > 0 &&
@@ -161,8 +166,26 @@ try {
       frame(770);
       record("flare hands the selected tray to the inspection model", scene.model.visible &&
         !scene.drawnCells.some(c => c.lane === scene.selectedCell.lane && c.row === scene.selectedCell.row));
+      frame(775);
+      const startPitch = scene.visit.pitch.value;
+      frame(790);
+      const middlePitch = scene.visit.pitch.value;
+      frame(804);
+      const position = scene.model.position.clone();
+      const projected = position.clone().project(scene.camera);
+      const aim = scene.cameraAim.clone();
+      const fov = scene.camera.fov;
       scene.setMode("archive");
-      bench.draw();
+      scene.update(scene.clock + 1 / 25);
+      record("Film eases into the overview without opening detail",
+        startPitch < middlePitch && middlePitch < scene.visit.pitch.value &&
+        scene.detail === 0 && position.distanceTo(scene.model.position) < .01 &&
+        aim.distanceTo(scene.cameraAim) < .01 && Math.abs(fov - scene.camera.fov) < .01 &&
+        projected.distanceTo(scene.model.position.clone().project(scene.camera)) < .005);
+      const initialHeight = scene.model.position.y;
+      for (let i = 0; i < 15; i++) scene.update(scene.clock + 1 / 25);
+      record("idle wave runs without pointer input immediately after opening",
+        scene.idleGain > .99 && Math.abs(scene.model.position.y - initialHeight) > .0001);
       record("interactive picking returns to the loop pool", scene.drawnCells.length > 0 &&
         scene.drawnCells.every(cell => scene.cells.includes(cell)));
       return checks;

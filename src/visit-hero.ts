@@ -36,12 +36,15 @@ export class VisitHero {
     this.update(null);
   }
 
-  update(frame: number | null) {
-    this.opening.value = Number(frame !== null);
+  update(frame: number | null, overview = 0) {
+    this.opening.value = frame === null ? 0 : 1 - overview;
     const { frames, tracks } = this.shell;
     const t = THREE.MathUtils.clamp(((frame ?? 900) - frames[0]) / (frames[1] - frames[0]), 0, frames.length - 1);
-    for (let i = 0; i < tracks.length; i++)
-      this.values[i] = THREE.MathUtils.lerp(tracks[i][Math.floor(t)], tracks[i][Math.ceil(t)], t % 1);
+    const rest = (900 - frames[0]) / (frames[1] - frames[0]);
+    for (let i = 0; i < tracks.length; i++) {
+      const value = THREE.MathUtils.lerp(tracks[i][Math.floor(t)], tracks[i][Math.ceil(t)], t % 1);
+      this.values[i] = THREE.MathUtils.lerp(value, tracks[i][rest], overview);
+    }
   }
 
   private controls(shader: Shader) {

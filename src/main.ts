@@ -1,3 +1,4 @@
+import { overviewBlend, overviewEnd } from "./film-motion";
 import { filmEnabled } from "./film-enabled";
 import { InspectionOverlay } from "./inspection-overlay";
 import { DocumentDecryption } from "./document-decryption";
@@ -1125,11 +1126,12 @@ function bootFrame(t: number) {
     zoom = 0.55 * ease((t - 27.3) / 1.65) + 0.45 * ease((t - 29.0) / 5.0);
   // The film hands over to ARCHIVE OVERVIEW once the array is revealed and
   // X-001 is selected; it never auto-opens the file detail.
-  if (t >= 26 && frozenTime === null) {
+  const overview = filmEnabled && frozenTime === null ? overviewBlend(t) : 0;
+  if (frozenTime === null && t >= (filmEnabled ? overviewEnd : 26)) {
     setMode("archive");
     return undefined;
   }
-  return { reveal, lift, zoom, time: t };
+  return { reveal, lift, zoom, time: t, overview };
 }
 
 const inspectionOverlay = new InspectionOverlay();
@@ -1230,6 +1232,7 @@ async function start() {
       hoverTitle.update({ animated });
     };
     savePrefs();
+    scene.warmupFilm();
     ready = true;
     setMode("boot");
     select(0);

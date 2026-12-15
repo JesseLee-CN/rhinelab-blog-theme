@@ -72,9 +72,9 @@ export class VisitFinish {
       `);
     mat.needsUpdate = true;
   }
-  update(frame: number | null, dark: number, softness: THREE.Vector4, hero = false) {
+  update(frame: number | null, dark: number, softness: THREE.Vector4, hero = false, overview = 0) {
     const amount = frame === null ? 0 : hero ? 1 : 1 - THREE.MathUtils.smoothstep(frame, 815, 841);
-    this.amount.value = amount * (1 - dark);
+    this.amount.value = amount * (1 - dark) * (1 - overview);
     this.trail.set(0, 0);
     if (!amount || frame === null) return;
     if (frame < 756) {

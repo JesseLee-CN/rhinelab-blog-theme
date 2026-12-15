@@ -151,3 +151,10 @@ export function filmLamp(f: number) {
     f,
   );
 }
+
+// Keep the final selection on screen while the lens settles into overview.
+const overviewStart = 26;
+export const overviewEnd = 27.2;
+export function overviewBlend(time: number) {
+  return smooth((time - overviewStart) / (overviewEnd - overviewStart));
+}

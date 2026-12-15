@@ -113,11 +113,15 @@ export const rackVertex = `
   visitShelf=vec2(l,r);
   float t=visitTime-673.-.5*max(0.,visitTime-771.);
   visitExposure=texture2D(visitLight,vec2((.5+t)/226.,(visitId+.5)/240.));
-  if(visitOpening<.5){
+  if(visitOpening<1.){
+    vec4 filmExposure=visitExposure;
+    vec2 filmShelf=visitShelf;
     // In the looping scene the selection can change in mid-drag. Sample the
     // bank at the actual rail position so the whole rack doesn't flash.
     vec2 rail=vec2(instanceMatrix[3].x/5.2,(instanceMatrix[3].z+2.17)/visitPitch);
     ${railExposure}
+    visitExposure=mix(visitExposure,filmExposure,visitOpening);
+    visitShelf=mix(visitShelf,filmShelf,visitOpening);
   }
 `;
 

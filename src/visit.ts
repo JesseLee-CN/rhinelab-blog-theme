@@ -228,11 +228,11 @@ export class Visit {
       ) / 2048
     );
   }
-  update(source: number | null, detail: number, dark: number) {
-    this.stock?.update(source);
-    this.stock?.hero?.update(source);
+  update(source: number | null, detail: number, dark: number, overview = 0) {
+    this.stock?.update(source, overview);
+    this.stock?.hero?.update(source, overview);
     this.lighting?.update(source);
-    const f = THREE.MathUtils.clamp(source ?? 789, 673, 1024);
+    const f = THREE.MathUtils.clamp(THREE.MathUtils.lerp(source ?? 789, 789, overview), 673, 1024);
     this.frame.value = f;
     this.pitch.value =
       source === null
@@ -247,7 +247,8 @@ export class Visit {
             ],
             f,
           );
-    this.opening.value = source === null ? 0 : 1;
+    this.pitch.value = THREE.MathUtils.lerp(this.pitch.value, .62, overview);
+    this.opening.value = source === null ? 0 : 1 - overview;
     const i = Math.floor(f) - 673;
     for (let j = 0; j < 13; j++)
       this.values[j] = THREE.MathUtils.lerp(
@@ -299,7 +300,8 @@ export class Visit {
         this.softness.value.z *= 1 - .93 * sharp;
       }
     }
-    this.lighting?.finish.update(source, dark, this.softness.value, !!this.stock?.hero);
+    this.lighting?.finish.update(source, dark, this.softness.value, !!this.stock?.hero, overview);
+    if (overview) this.softness.value.lerp(new THREE.Vector4(.78, 1.1, 1.15, .05 * (1 - dark)), overview);
     if (this.lighting?.blend) this.softness.value.z = THREE.MathUtils.lerp(
       this.softness.value.z, 1, this.lighting.blend);
   }

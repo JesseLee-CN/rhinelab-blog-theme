@@ -167,7 +167,8 @@ git remote -v
 `/lab/` 默认使用上游 [Film 网页版](https://github.com/LBEILC/RhineLabUI/tree/928aed6)。
 `/lab/?film=0` 使用旧版材质和镜头，不请求 Visit 数据，也不修改偏好设置。
 本站沿用现有身份入口，按当前身份显示开场文字。Film 开场使用 240 个托盘，在追光处切换到独立选中模型，
-第 26 秒进入档案总览，交互恢复为 9×32 循环池。打开详情与全文仍由读者操作。
+第 26 秒开始用 1.2 秒将镜头、卡片高度、排距和光照过渡到档案总览，随后恢复 9×32 循环池。
+加载期间离屏预热阵列和详情材质。跳过开场仍直接进入总览，旧版仍在第 26 秒进入总览。打开详情与全文仍由读者操作。
 
 - [五份网页导出物](../src/assets/visit/) 来自 LBEILC，分发范围见[上游说明](https://github.com/LBEILC/RhineLabUI/blob/928aed6/verification/FILM-TO-WEB.md)。
   默认加载 `visit-lighting.bin`、`visit-rotors.bin`、`visit-stock.json` 和 `visit-hero.json`。
