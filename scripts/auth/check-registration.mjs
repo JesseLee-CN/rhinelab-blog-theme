@@ -115,13 +115,10 @@ function listUsers() {
   const bin = process.env.E2E_AUTH_BIN;
   const db = process.env.E2E_AUTH_DB;
   if (!bin || !db) return null;
-  const res = spawnSync(bin, ["user", "list", "-db", db], { encoding: "utf8" });
+  const res = spawnSync(bin, ["user", "list", "-db", db, "-json"], { encoding: "utf8" });
   if (res.status !== 0) return null;
-  const lines = res.stdout.trim().split("\n");
-  const countLine = lines.find((l) => /user\(s\)$/.test(l));
-  const count = countLine ? Number(countLine.split(/\s+/)[0]) : null;
-  const usernames = lines.filter((l) => l.includes("\t")).map((l) => l.split("\t")[1]);
-  return { count, usernames };
+  const { total, users } = JSON.parse(res.stdout);
+  return { count: total, usernames: users.map((user) => user.username) };
 }
 const dbHasUser = (snapshot, name) =>
   Boolean(snapshot?.usernames.some((u) => u.toLowerCase() === name.toLowerCase()));
@@ -278,7 +275,7 @@ async function scenarioNegatives() {
   // Network failure before a response is received.
   {
     const { context, page } = await openContext({ reducedMotion: "reduce", viewport: { width: 1280, height: 800 } });
-    await page.route("**/lab/api/auth/register", (route) => route.abort("failed"));
+    await page.route("**/api/auth/register", (route) => route.abort("failed"));
     await openRegister(page);
     await submitRegister(page, `${newUser}d`, password);
     check("network abort surfaces an error", (await registerOutcome(page)) === "error");
@@ -291,7 +288,7 @@ async function scenarioNegatives() {
   // 502 from the proxy/auth backend.
   {
     const { context, page } = await openContext({ reducedMotion: "reduce", viewport: { width: 1280, height: 800 } });
-    await page.route("**/lab/api/auth/register", (route) =>
+    await page.route("**/api/auth/register", (route) =>
       route.fulfill({
         status: 502,
         contentType: "application/json",
@@ -309,7 +306,7 @@ async function scenarioNegatives() {
   // Non-JSON 404 (route missing) must be a protocol error, not a crash.
   {
     const { context, page } = await openContext({ reducedMotion: "reduce", viewport: { width: 1280, height: 800 } });
-    await page.route("**/lab/api/auth/register", (route) =>
+    await page.route("**/api/auth/register", (route) =>
       route.fulfill({ status: 404, contentType: "text/plain", body: "not found" }),
     );
     await openRegister(page);
@@ -323,7 +320,7 @@ async function scenarioNegatives() {
   // GUEST chosen while the register request is still in flight.
   {
     const { context, page } = await openContext({ viewport: { width: 1280, height: 800 } });
-    await page.route("**/lab/api/auth/register", async (route) => {
+    await page.route("**/api/auth/register", async (route) => {
       await new Promise((r) => setTimeout(r, 3000));
       await route.abort("failed");
     });
