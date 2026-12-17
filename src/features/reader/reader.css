@@ -538,12 +538,6 @@ dialog.article-reader[data-layout="desktop"] .reader-sheet {
   max-width: 100%;
 }
 
-.article-reader .reader-content table {
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
-}
-
 /* Narrow screens: the toolbar may wrap so every control stays reachable. */
 @media (max-width: 900px) {
   .article-reader .reader-toolbar {

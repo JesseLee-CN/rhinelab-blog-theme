@@ -57,7 +57,7 @@ const specifiers = (body) => {
   return found;
 };
 const resolveSpecifier = (fromFile, spec) => {
-  const target = resolve(root, dirname(resolve(root, fromFile)), spec);
+  const target = resolve(root, dirname(resolve(root, fromFile)), spec.replace(/\?url$/, ""));
   for (const candidate of [`${target}.ts`, `${target}.css`, `${target}/index.ts`, target]) {
     if (isFile(relative(root, candidate))) return posix(relative(root, candidate));
   }

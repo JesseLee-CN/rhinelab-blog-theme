@@ -61,11 +61,13 @@
   background: var(--prose-inline-code-bg);
 }
 
+.prose .table-scroll {
+  overflow-x: auto;
+}
+
 .prose table {
   width: 100%;
   border-collapse: collapse;
-  display: block;
-  overflow-x: auto;
   margin: 0 0 1.25rem;
 }
 

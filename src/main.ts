@@ -1,3 +1,5 @@
+import { filmAnnotation, overviewBlend, overviewEnd, labelFadeDuration } from "./film-motion";
+import { filmEnabled } from "./film-enabled";
 import { InspectionOverlay } from "./inspection-overlay";
 import { DocumentDecryption } from "./document-decryption";
 import "./document-decryption.css";
@@ -104,6 +106,10 @@ let modal: "search" | "saved" | "settings" | null = null,
   searchQuery = "",
   filter = "全部档案";
 let activeTab = "overview";
+if (filmEnabled) {
+  $("#stage").dataset.film = "true";
+  $(".archive-callout").insertAdjacentHTML("beforeend",'<i class="film-finders" aria-hidden="true"></i>');
+}
 const reviewParams = new URLSearchParams(location.search);
 
 // --- immersive reader（功能模块：src/features/reader/）---
@@ -175,7 +181,7 @@ if (import.meta.env.DEV && reviewParams.get("review") === "1") {
     )
       return;
     const t = Number(event.data.time);
-    if (!Number.isFinite(t) || t < 0 || t >= 35) return;
+    if (!Number.isFinite(t) || t < 0 || t >= (filmEnabled ? 36 : 35)) return;
     frozenTime = t;
     if (ready && mode !== "boot") setMode("boot");
   });
@@ -358,17 +364,18 @@ let previousLayout = "";
 function fit() {
   const stage = $("#stage");
   const viewport = $("#viewport");
+  const { clientWidth, clientHeight } = viewport;
   const coarse = matchMedia("(pointer: coarse)").matches;
   const reference = reviewParams.has("time") || reviewParams.get("review") === "1";
   const { width, height, scale, kind } = mode === "boot" && !reference
-    ? openingLayout(viewport.clientWidth, viewport.clientHeight)
-    : viewportLayout(viewport.clientWidth, viewport.clientHeight, coarse, mode === "boot");
+    ? openingLayout(clientWidth, clientHeight)
+    : viewportLayout(clientWidth, clientHeight, coarse, mode === "boot");
   stage.style.width = `${width}px`;
   stage.style.height = `${height}px`;
   stage.style.transform = `translate(-50%, -50%) scale(${scale})`;
   stage.dataset.layout = kind;
   stage.dataset.touch = String(coarse);
-  viewport.dataset.mobileBoot = String(mode === "boot" && (coarse || viewport.clientWidth < 1100));
+  viewport.dataset.mobileBoot = String(mode === "boot" && !reference && (coarse || clientWidth < 1100));
   stage.style.setProperty("--stage-scale", String(scale));
   stage.style.setProperty("--opening-width", `${width}px`);
   stage.style.setProperty("--opening-height", `${height}px`);
@@ -376,9 +383,9 @@ function fit() {
   stage.dataset.openingPortrait = String(width < height);
   // The software keyboard resizes dialogs without recomposing the 3D scene.
   const visible = window.visualViewport;
-  const stageTop = (viewport.clientHeight - height * scale) / 2;
+  const stageTop = (clientHeight - height * scale) / 2;
   stage.style.setProperty("--modal-top", `${Math.max(0, (visible?.offsetTop ?? 0) - stageTop) / scale}px`);
-  stage.style.setProperty("--modal-height", `${Math.min(height, (visible?.height ?? viewport.clientHeight) / scale)}px`);
+  stage.style.setProperty("--modal-height", `${Math.min(height, (visible?.height ?? clientHeight) / scale)}px`);
   $("#viewport").style.setProperty("--scale", String(scale));
   const marks = document.querySelector("#inspection-marks");
   marks?.setAttribute("viewBox", `0 0 ${width} ${height}`);
@@ -390,8 +397,8 @@ function fit() {
   }
   entryFeature.resize();
   entryFeature.setStageRect({
-    left: viewport.clientWidth / 2 - (width * scale) / 2,
-    top: viewport.clientHeight / 2 - (height * scale) / 2,
+    left: clientWidth / 2 - (width * scale) / 2,
+    top: clientHeight / 2 - (height * scale) / 2,
     width: width * scale,
     height: height * scale,
   });
@@ -416,8 +423,11 @@ $("#file-ticks").innerHTML = columnFiles(fileLocation(selected).lane)
   .join("");
 const fileTicks = [...$("#file-ticks").querySelectorAll<HTMLButtonElement>("button")];
 
-function setMode(next: Mode) {
+function setMode(next: Mode, filmArrival = false) {
   const previousMode = mode;
+  // 跳过开场、重播或从详情返回时，不沿用上一次的入场效果。
+  $("#stage").classList.toggle("film-arrival", filmArrival);
+  $("#viewport").style.removeProperty("--film-label-opacity");
   rollingTitles.forEach(title => title.update({ animated: motionActive("rollingText") && next === "archive" }));
   if (next !== "archive") {
     rollingTitles.forEach(title => title.finish());
@@ -452,6 +462,7 @@ function setMode(next: Mode) {
   scene?.setMode(next === "boot" ? "hidden" : next);
   if (next !== "boot") {
     bootSequence.reset();
+    if (filmEnabled) $(".callout-rule").style.removeProperty("transform");
     $(".file-title").firstChild!.textContent = "FILE NUMBER: ";
     $("#stage").dataset.boot = "done";
     $("#cinema-caption").textContent = "";
@@ -1058,7 +1069,8 @@ window.addEventListener("pageshow", (event) => {
   scene?.setInputSuspended(false);
 });
 
-const ease = (t: number) => {  t = Math.max(0, Math.min(1, t));
+const ease = (t: number) => {
+  t = Math.max(0, Math.min(1, t));
   return t * t * (3 - 2 * t);
 };
 function bootFrame(t: number) {
@@ -1081,11 +1093,11 @@ function bootFrame(t: number) {
     step = "array";
     caption = "选择档案";
   }
-  if (t >= 25.68) {
+  if (t >= (filmEnabled ? 25.6 : 25.68)) {
     step = "select";
     caption = "编号：X-001";
   }
-  if (t >= 28.3) {
+  if (t >= (filmEnabled ? 28.36 : 28.3)) {
     step = "inspect";
     caption = t >= 29.3 ? "保密级别：商业区" : "编号：X-001";
   }
@@ -1093,26 +1105,46 @@ function bootFrame(t: number) {
     $("#stage").dataset.boot = step;
     lastStep = step;
   }
-  $("#cinema-caption").textContent = caption;
-  $(".file-title").firstChild!.textContent =
-    step === "array"
-      ? "SELECTING FILES...".slice(0, Math.max(0, Math.floor((t - 21.94) * 18)))
-      : "FILE NUMBER: ";
+  const captionNode = $("#cinema-caption");
+  if (captionNode.textContent !== caption) captionNode.textContent = caption;
   $("#stage").style.setProperty(
     "--entry-opacity",
     String(ease((t - 21.9) / 0.13)),
   );
-  $(".callout-rule").style.transform = `scaleX(${ease((t - 22.08) / 0.9)})`;
+  const handoff = filmEnabled && frozenTime === null && motionActive("surfaceTransitions");
+  let title: string, ruleScale: number;
+  if (filmEnabled && t >= 21.9) {
+    const annotation = filmAnnotation(motion.f, records[selected].id);
+    title = annotation.title;
+    ruleScale = annotation.ruleScale;
+    const finders = $(".film-finders");
+    if (finders.hidden !== annotation.hideFinders) finders.hidden = annotation.hideFinders;
+    // 在原镜头的最后 360 ms 收起标注，切换布局时不露出两套字号和位置。
+    if (handoff && t > overviewEnd - labelFadeDuration) {
+      const opacity = ease((overviewEnd - t) / labelFadeDuration);
+      $("#viewport").style.setProperty("--film-label-opacity", String(opacity));
+      ruleScale *= opacity;
+    }
+  } else {
+    title = step === "array"
+      ? "SELECTING FILES...".slice(0, Math.max(0, Math.floor((t - 21.94) * 18)))
+      : "FILE NUMBER: ";
+    ruleScale = ease((t - 22.08) / 0.9);
+  }
+  const titleNode = $(".file-title").firstChild!;
+  if (titleNode.textContent !== title) titleNode.textContent = title;
+  $(".callout-rule").style.transform = `scaleX(${ruleScale})`;
   const reveal = ease((t - 22) / 0.4),
     lift = ease((t - 26) / 1.8),
     zoom = 0.55 * ease((t - 27.3) / 1.65) + 0.45 * ease((t - 29.0) / 5.0);
   // The film hands over to ARCHIVE OVERVIEW once the array is revealed and
   // X-001 is selected; it never auto-opens the file detail.
-  if (t >= 26) {
-    setMode("archive");
+  const overview = filmEnabled && frozenTime === null ? overviewBlend(t) : 0;
+  if (frozenTime === null && t >= (filmEnabled ? overviewEnd : 26)) {
+    setMode("archive", handoff);
     return undefined;
   }
-  return { reveal, lift, zoom, time: t };
+  return { reveal, lift, zoom, time: t, overview };
 }
 
 const inspectionOverlay = new InspectionOverlay();
@@ -1213,6 +1245,7 @@ async function start() {
       hoverTitle.update({ animated });
     };
     savePrefs();
+    scene.warmupFilm();
     ready = true;
     setMode("boot");
     select(0);

@@ -151,7 +151,7 @@ git remote -v
 原始视觉、模型、场景、动画和原创环境音归 LBEILC / RhineLabUI。原 PR 注明 DSH 适配、
 性能优化与 PR 准备有 OpenAI Codex 协助。沿用 MIT 许可，本站只采用 Web 部分。
 
-本站保留 9×32 的循环池和开场的 160 个位置。相机更新后按视锥压缩绘制实例，拾取按
+本站保留 9×32 的循环池和旧版开场的 160 个位置。相机更新后按视锥压缩绘制实例，拾取按
 `drawnCells` 反查卡片，屏外卡片仍参与投影。切换时，正在抽出或归位的独立模型不在
 阵列里重复绘制。只有未拖动时的鼠标悬停合并到下一帧，拖动、松开和阅读层输入隔离沿用本站逻辑。
 阴影贴图按投影物和灯光变化更新，WebGL 恢复会同时使画面缓存和阴影缓存失效。
@@ -162,12 +162,37 @@ git remote -v
   `cancelAndHoldAtTime` 的电平变化。
 - `npm run check:pwa-redirect` 用临时 HTTP 服务验证目录首页缓存及旧重定向响应。正式构建仍关闭 PWA。
 
+## 7.3 Film 网页版
+
+`/lab/` 默认使用上游 [Film 网页版](https://github.com/LBEILC/RhineLabUI/tree/928aed6)。
+`/lab/?film=0` 使用旧版材质和镜头，不请求 Visit 数据，也不修改偏好设置。
+本站沿用现有身份入口，按当前身份显示开场文字。Film 开场使用 240 个托盘，在追光处切换到独立选中模型，
+第 26 秒开始用 1.2 秒将镜头、卡片高度、排距和光照过渡到档案总览，随后恢复 9×32 循环池。
+自然播放时，最后 360 ms 收起取景标记、字幕和横线。总览在原定时刻开放操作，分隔线展开、标题和导航淡入上移。
+跳过开场、关闭界面过渡或从详情返回时，不播放这段衔接。
+环境光遮蔽的投影随镜头一起过渡，避免切换布局时阴影突然变深。加载期间离屏预热阵列、光墙、阴影、选中卡片和详情材质。切换到总览时，尺寸和像素比未变就复用画布与后处理缓冲区。
+跳过开场仍直接进入总览，旧版仍在第 26 秒进入总览。打开详情与全文仍由读者操作。
+
+- [五份网页导出物](../src/assets/visit/) 来自 LBEILC，分发范围见[上游说明](https://github.com/LBEILC/RhineLabUI/blob/928aed6/verification/FILM-TO-WEB.md)。
+  默认加载 `visit-lighting.bin`、`visit-rotors.bin`、`visit-stock.json` 和 `visit-hero.json`。
+  `visit-daylight.bin` 用于 `?lighting=0` 或 `?stock=0` 对照。Vite 在构建时生成带指纹的资源地址。
+- 常规构建直接读取导出物。可选的 `art/extract_visit.py`、`art/extract_stock.py` 和 `art/extract_rotors.py`
+  依赖单独的 Visit 工程和 Blender，输出到 `.tools/`。本仓库不包含该工程、原片或受限字体包。
+- `npm run check:film` 校验模型、光学数据和动画曲线，`npm run check:render-browser` 验证开场和交互阵列交接。
+  执行 `npm run prepare:assets` 和 `npm run dev:reference` 后访问 `/reference/film-review.html`，
+  可逐帧比较两版。对照页允许查看 26 秒后的镜头，只供开发环境使用。
+- 执行 `npm run build` 后用 `npm run measure:boot` 在本机 Chromium 以 1436 × 945 视口连续播放三轮访客开场。
+  逐帧数据写入 `.tools/boot/<时间戳>/`，汇总覆盖阵列揭示（F665–690）、单卡出现（F750–770）和
+  总览交接（前 360 ms 至后 1 秒）。帧号来自 25 fps 的影片时间轴，帧间隔取自浏览器的
+  `requestAnimationFrame`。超过 25 ms 的次数按 60 Hz 环境解读。WebGL 编译、链接及存储调用次数只说明
+  这些工作何时发生，不能直接换算为 GPU 耗时。对照时使用相同设备、浏览器和画质，避免并行运行渲染测试。
+
 ## 8. 同步锚点与记录
 
 | 项 | 值 |
 | --- | --- |
-| 最近已同步的上游提交 | `af8563b`（手柄支持合入前） |
-| 已评估的上游范围 | `6185da2..12cc5e4`（18 个提交、23 个文件），下次对比从 `12cc5e4` 开始，继续排除手柄依赖 |
+| 最近已同步的上游提交 | `928aed6`（Film 网页版） |
+| 已评估的上游范围 | `12cc5e4..928aed6`，下次对比从 `928aed6` 开始，继续排除手柄依赖 |
 
 **同步记录**
 
@@ -177,3 +202,4 @@ git remote -v
 | 2026-09-13 | `8799b03` | 开场固定短语与角落品牌的描边图形；身份图形改用上游 `JOYCE MOORE` | 上游 MyFonts webfont 授权相关部分（本站不持有该授权） |
 | 2026-09-24 | `d9ecb6c..6185da2` | **已全量采纳**：`src/motion-preferences.ts`（逐字节取上游）、`main.ts` 逐键面板与 32 处 `motionActive(key)`、`scene.ts` 阵列侧逐键接入、`model-viewer.ts` 的 `setMotion()`、`style.css` 动效样式、`scripts/check-motion-preferences.mjs`、许可范围调整（MIT 覆盖原创素材）。**已按流程同步到私有仓库并发布上线** | Cloudflare Pages 部署（5 个提交）及其脚本与文档；依赖 wallpaper / workbench 的上游脚本；上游动效验证文档（属开发过程记录，已整理进 §7.1） |
 | 2026-12-14 | `6185da2..af8563b` | Web 渲染优化、弹窗链接焦点循环、自定义画质、Firefox 音频和缓存首页重定向修复。固定顶栏沿用本站已适配阅读器的实现 | `af8563b..12cc5e4` 的手柄支持及配套改动、上游专用维护与部署记录 |
+| 2026-12-15 | `12cc5e4..928aed6` | Film 镜头、追光、盖板、双环、拆解与逐帧对照工具 | 继续排除手柄支持，保留本站身份入口、循环阵列和阅读层 |

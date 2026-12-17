@@ -1,5 +1,5 @@
 // Same-origin HTTPS review harness for G6/G8/G9. Serves the built dist/ and
-// proxies /lab/api/auth/ to a real lab-auth process, so __Host- cookies are
+// proxies /api/auth/ and /lab/api/auth/ to a real lab-auth process, so __Host- cookies are
 // validated under real TLS. Binds loopback only unless --allow-public is set.
 //
 //   node scripts/auth/serve-review.mjs \
@@ -96,10 +96,11 @@ function proxyAuth(req, res) {
       headers: { ...req.headers, host: authTarget.host },
     };
     const upstreamReq = httpRequest(options, (upstreamRes) => {
+      const path = req.url.replace(/^\/lab\//, "/");
       let delay = 0;
-      if (req.url?.startsWith("/lab/api/auth/login")) delay = delayLoginMs;
-      else if (req.url?.startsWith("/lab/api/auth/confirm")) delay = delayConfirmMs;
-      else if (req.url?.startsWith("/lab/api/auth/register")) {
+      if (path.startsWith("/api/auth/login")) delay = delayLoginMs;
+      else if (path.startsWith("/api/auth/confirm")) delay = delayConfirmMs;
+      else if (path.startsWith("/api/auth/register")) {
         if (delayRegisterOnceMs > 0 && !registerOnceUsed) {
           registerOnceUsed = true;
           delay = delayRegisterOnceMs;
@@ -126,7 +127,7 @@ function proxyAuth(req, res) {
 const server = createServer(
   { cert: await readFile(certPath), key: await readFile(keyPath) },
   (req, res) => {
-    if ((req.url ?? "").startsWith("/lab/api/auth/")) proxyAuth(req, res);
+    if (/^\/(?:lab\/)?api\/auth\//.test(req.url)) proxyAuth(req, res);
     else void serveStatic(req, res);
   },
 );

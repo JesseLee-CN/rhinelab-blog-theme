@@ -24,7 +24,7 @@ export class BootSequence {
   private satellites: SVGCircleElement[];
   private caps: SVGCircleElement[];
   private companyInk: HTMLElement[];
-  private poweredHTML: string;
+  private backgroundFinished = false;
   private accessLettering: BootLettering;
   private authLettering: BootLettering;
   private brandLettering: BootLettering;
@@ -104,7 +104,6 @@ export class BootSequence {
       ink.textContent = el.textContent;
       el.replaceChildren(ink);
     });
-    this.poweredHTML = this.el(".powered").innerHTML;
     // 绑定 lettering：必须在收集完扫描圆环路径之后——图形自身含 SVG path，
     // 早于 this.scanPaths 收集会被当成圆环几何。
     this.accessLettering = new BootLettering(this.el(".access-text"), ["access"]);
@@ -138,6 +137,9 @@ export class BootSequence {
     const s = bootMotion(time, identityLabel),
       t = s.t;
     this.stage.dataset.bootFrame = String(s.f);
+    // 二维背景退完后保持最后一帧，避免阵列播放期间继续改写隐藏的 SVG 和滤镜。
+    if (this.backgroundFinished && !s.backgroundOpacity) return s;
+    this.backgroundFinished = !s.backgroundOpacity;
     this.accessLettering.setText(s.access);
     this.opacity(".access-text", s.accessOpacity);
     this.opacity(".boot-logo", s.logoOpacity);
@@ -274,12 +276,12 @@ export class BootSequence {
     this.el(".scan > span").style.fontSize = `${s.scanFont}px`;
   }
   reset() {
+    this.backgroundFinished = false;
     // Restore shared corner branding when skipping at any intermediate frame.
     [".brand", ".powered"].forEach((key) =>
       this.el(key).removeAttribute("style"),
     );
     this.brandLines.forEach((node) => node.removeAttribute("style"));
-    this.el(".powered").innerHTML = this.poweredHTML;
     this.opacity("#boot-background", 0);
   }
 }

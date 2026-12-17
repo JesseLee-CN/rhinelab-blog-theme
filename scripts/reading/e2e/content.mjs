@@ -89,6 +89,9 @@ export async function runContentSuite(runtime, { baseUrl, lab, published, pagefi
       return {
         text,
         headings: [...content.querySelectorAll("h1,h2,h3")].map((element) => element.textContent.trim()),
+        tableFits: [...content.querySelectorAll("table")].every(table =>
+          table.parentElement.matches(".table-scroll") &&
+          Math.abs(table.rows[0].getBoundingClientRect().width - table.parentElement.getBoundingClientRect().width) <= 2),
         tableRows: content.querySelectorAll("table tr").length,
         tableHeaders: content.querySelectorAll("th").length,
         checkboxInputs: content.querySelectorAll('input[type="checkbox"]').length,
@@ -129,6 +132,7 @@ export async function runContentSuite(runtime, { baseUrl, lab, published, pagefi
     check(sentinelPresent, "夹具正文文本完整进入 reader");
     check(tailPresent, "夹具正文读到最后一行");
     check(rendered.tableRows >= 3, "表格行保留", rendered.tableRows);
+    check(rendered.tableFits, "表格列铺满正文宽度");
     equal(rendered.tableHeaders, 3, "表头单元格保留");
     equal(rendered.checkboxInputs, 2, "任务列表复选框保留");
     equal(rendered.disabledCheckboxes, 2, "复选框保持 disabled");

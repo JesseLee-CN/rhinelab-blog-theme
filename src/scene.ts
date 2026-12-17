@@ -15,6 +15,11 @@ import { RenderState } from "./render-state";
 import { SharedDepthAO, SharedDepthBokeh } from "./shared-depth";
 import { normalizeQuality, type RenderQuality } from "./render-quality";
 import { applyTextureQuality, resizeQuality } from "./quality-renderer";
+import { loadVisit, type Visit } from "./visit";
+import { paperLeft, paperTop, paperHeight } from "./visit-stock";
+import { filmEnabled } from "./film-enabled";
+import { filmField, filmLamp, filmLens, filmLift } from "./film-motion";
+import { applyFilmShader, foldFilm } from "./film-optics";
 import { CardAppearance } from "./appearance";
 import { configureInternalOptics } from "./internal-optics";
 import { DecryptionController } from "./decryption";
@@ -39,6 +44,7 @@ import { ArchiveDrag, ArchivePlaneMomentum, type DragAxis, type DragProjection, 
 import { assetUrl as publicAsset } from "./asset-url";
 import { fullMotion, reducedMotion, type MotionPreferences } from "./motion-preferences";
 import {
+  smooth as ease,
   archiveWave,
   extraction,
   baselineSelectionWave,
@@ -52,10 +58,9 @@ import {
   returnStep,
 } from "./motion";
 
-const ease = (t: number) => {
-  t = THREE.MathUtils.clamp(t, 0, 1);
-  return t * t * t * (t * (t * 6 - 15) + 10);
-};
+// Only the structural shell survives in the full Visit experiment.
+const stockShell = new Set(["Frosted_Polymer", "Ivory_Edges", "Optical_Diffuser",
+  "Titanium_Fasteners", "Index_Inlay"]);
 export class ArchiveScene {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -63,8 +68,10 @@ export class ArchiveScene {
   // plane quantizes adjacent optical layers to the same depth (visible shimmer).
   // All visible foreground geometry is beyond 5; retain the framing and lens.
   readonly camera = new THREE.PerspectiveCamera(34, 16 / 9, 5, 300);
+  private output = new OutputPass();
   private composer: EffectComposer;
   private ao: SharedDepthAO;
+  private readonly openingProjection = new THREE.Matrix4();
   private bokeh: SharedDepthBokeh;
   private instances: THREE.InstancedMesh[] = [];
   private matrixUpdates?: InstanceUpdates;
@@ -78,12 +85,13 @@ export class ArchiveScene {
   private renderedFrames = 0;
   private reusedFrames = 0;
   private model = new THREE.Group();
-  private appearance = new CardAppearance();
+  private visit?: Visit;
+  private readonly filmCue?: THREE.IUniform<THREE.Vector4>;
+  private readonly appearance: CardAppearance;
   private decryption = new DecryptionController();
   private cursor = new THREE.Vector2();
   private raycaster = new THREE.Raycaster();
   private dummy = new THREE.Object3D();
-  private positions: THREE.Vector3[] = [];
   private cells: ArchiveCell[] = [];
   private theme = new ThemeWave();
   private themeAttribute?: THREE.InstancedBufferAttribute;
@@ -166,6 +174,8 @@ export class ArchiveScene {
     private readonly deferSelectionPulse = false,
     private readonly lightingLook: LightingLook = "baseline",
   ) {
+    if (filmEnabled) this.filmCue = { value: new THREE.Vector4(0,0,0,0) };
+    this.appearance = new CardAppearance(this.filmCue);
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       alpha: false,
@@ -180,7 +190,7 @@ export class ArchiveScene {
     this.renderer.shadowMap.enabled = true;
     // 一帧内多个合成通道共用同一份几何：阴影只在主画面通道生成一次并复用。
     this.renderer.shadowMap.autoUpdate = false;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.domElement.setAttribute(
@@ -248,15 +258,25 @@ export class ArchiveScene {
     this.composer.addPass(this.bokeh);
     this.smaa.enabled = false;
     this.composer.addPass(this.smaa);
-    this.composer.addPass(new OutputPass());
+    this.composer.addPass(this.output);
     this.bindPointer();
   }
   async load(assetUrl = publicAsset("assets/archive-cassette.glb")) {
     this.labelMark.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(labelMarkSvg)}`;
     await this.labelMark.decode();
-    const gltf = await new GLTFLoader().loadAsync(
-      assetUrl,
-    );
+    const [gltf,visit] = await Promise.all([
+      new GLTFLoader().loadAsync(assetUrl),
+      this.filmCue ? loadVisit(this.renderer.capabilities.getMaxAnisotropy()) : undefined,
+    ]);
+    this.visit=visit;
+    this.appearance.stock = visit?.stock;
+    this.appearance.rotors = visit?.rotors;
+    const stage = this.container.closest<HTMLElement>("#stage");
+    if (stage) stage.dataset.visitStock = String(Boolean(visit?.stock));
+    if (stage) stage.dataset.visitLighting = String(Boolean(visit?.lighting));
+    if(visit) visit.installFocus(this.bokeh.materialBokeh);
+    visit?.lighting?.finish.install(this.output);
+    if (visit?.lighting) this.scene.add(visit.lighting.finish.wall);
     gltf.scene.updateMatrixWorld(true);
     const meshes: THREE.Mesh[] = [];
     gltf.scene.traverse((o) => {
@@ -266,7 +286,6 @@ export class ArchiveScene {
     for (let index = 0; index < count; index++) {
       const cell = poolCell(index);
       this.cells.push(cell);
-      this.positions.push(this.cellPosition(cell));
     }
     for (const mesh of meshes) {
       const geom = mesh.geometry
@@ -275,6 +294,8 @@ export class ArchiveScene {
         .scale(1, 1, 1);
       const source = mesh.material as THREE.MeshStandardMaterial;
       const name = source.name.replace(/\.\d+$/, "");
+      if (visit?.rotors && !stockShell.has(name)) continue;
+      if (this.filmCue && !visit?.rotors) foldFilm(geom, name, visit?.reels);
       const mat = source.clone() as THREE.MeshPhysicalMaterial;
       mat.envMapIntensity = 0.6;
       if (name === "Frosted_Polymer") {
@@ -316,6 +337,20 @@ export class ArchiveScene {
         mat.metalness = 0.08;
       }
       configureInternalOptics(name, mat);
+      if (this.filmCue && name === "Optical_Film") {
+        // Blend in the opaque capture so the outer glass can refract both spans.
+        mat.blending = THREE.CustomBlending;
+        mat.blendSrc = THREE.SrcAlphaFactor;
+        mat.blendDst = THREE.OneMinusSrcAlphaFactor;
+        // Preserve the transmission buffer's coverage under the ribbon.
+        mat.blendSrcAlpha = THREE.OneFactor;
+        mat.blendDstAlpha = THREE.OneMinusSrcAlphaFactor;
+        mat.side = visit ? THREE.DoubleSide : THREE.FrontSide;
+        mat.userData.visitReels = Boolean(visit);
+        mat.depthWrite = false;
+        mat.opacity = .66;
+        mat.userData.opticalOrder = 26;
+      }
       if (name === "Carbon_Ink") continue;
       const selectedMesh = new THREE.Mesh(geom, mat);
       selectedMesh.userData.surface = name;
@@ -380,7 +415,15 @@ export class ArchiveScene {
       }
       this.appearance.register(name, mat, arrayMat);
       this.themeAttribute ??= new THREE.InstancedBufferAttribute(new Float32Array(count), 1).setUsage(THREE.DynamicDrawUsage);
+      if(visit) continue;
       geom.setAttribute("archiveTheme", this.themeAttribute);
+      if (this.filmCue) {
+        const cue = this.filmCue, before = arrayMat.onBeforeCompile;
+        arrayMat.onBeforeCompile = (shader, renderer) => {
+          before.call(arrayMat, shader, renderer);
+          applyFilmShader(shader, name, cue, true);
+        };
+      }
       themeMaterial(arrayMat, name, true);
       const inst = new THREE.InstancedMesh(geom, arrayMat, count);
       // 所有阵列部件刚性同动：共用同一份 GPU 变换缓冲。
@@ -393,8 +436,19 @@ export class ArchiveScene {
       this.instances.push(inst);
       this.scene.add(inst);
     }
+    if(visit){
+      visit.lighting?.attach(visit.tray, count);
+      visit.tray.setAttribute("archiveTheme",this.themeAttribute!);
+      const bank=new THREE.InstancedMesh(visit.tray,visit.material,count);
+      bank.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      bank.castShadow=true;
+      bank.frustumCulled=false;
+      this.instances.push(bank);
+      this.scene.add(bank);
+    }
     this.shadowCoverage = new ArchiveShadowCoverage(this.instances.find(mesh => mesh.castShadow)!);
     this.scene.add(this.shadowCoverage.mesh);
+    visit?.rotors?.attach(this.model);
     this.labelCanvas.width = 1024;
     this.labelCanvas.height = 440;
     this.labelTexture = new THREE.CanvasTexture(this.labelCanvas);
@@ -411,13 +465,56 @@ export class ArchiveScene {
       }),
     );
     label.position.set(-1.36, 3.04, 0.255);
+    visit?.stock?.mount(label);
     this.model.add(label);
     this.appearance.prepare(this.model);
     this.appearance.apply(this.model, 0);
     this.drawLabel(0);
     this.scene.add(this.model);
-    this.model.position.copy(this.positions[this.selectedSlot]);
+    this.model.position.copy(this.cellPosition(this.selectedCell));
     this.loaded = true;
+  }
+
+  // 用真实合成管线在离屏缓冲区预热。单独 compile 不会覆盖透射背面与后处理通道。
+  warmupFilm() {
+    if (!this.visit?.stock?.hero) return;
+    const bank = this.instances[0];
+    const count = bank.count;
+    bank.count = 1;
+    const wall = this.visit.lighting?.finish.wall;
+    const shadow = this.shadowCoverage.mesh;
+    const shadowCount = shadow.count;
+    const target = this.renderer.getRenderTarget();
+    const screen = this.composer.renderToScreen;
+    const ao = this.ao.enabled;
+    this.composer.renderToScreen = false;
+    try {
+      this.visit.update(null, 0, this.themeAmount);
+      if (wall) wall.visible = true;
+      this.scene.updateMatrixWorld(true);
+      this.ao.enabled = false;
+      this.appearance.apply(this.model, 1, true);
+      this.composer.render();
+      if (wall) wall.visible = false;
+      // 等首轮绘制初始化灯光后，再预热阵列和单卡的两种阴影程序。
+      shadow.count = 1;
+      this.renderer.shadowMap.needsUpdate = true;
+      this.ao.enabled = ao;
+      this.appearance.apply(this.model, 1, false);
+      this.composer.render();
+      // F756 的磨砂外壳仍在低位，但已离开阵列。沿用合成器的线性色彩空间。
+      this.appearance.apply(this.model, 0, false);
+      this.renderer.setRenderTarget(this.composer.readBuffer);
+      this.renderer.compile(this.model, this.camera, this.scene);
+    } finally {
+      this.renderer.setRenderTarget(target);
+      if (wall) wall.visible = false;
+      shadow.count = shadowCount;
+      this.ao.enabled = ao;
+      bank.count = count;
+      this.composer.renderToScreen = screen;
+      this.appearance.apply(this.model, 0);
+    }
   }
 
   private assemblyTemplate?: Promise<THREE.Group>;
@@ -441,18 +538,22 @@ export class ArchiveScene {
         /\.\d+$/,
         "",
       );
+      if (this.visit?.rotors && !stockShell.has(name)) return;
       const mesh = new THREE.Mesh(
         object.geometry.clone().applyMatrix4(object.matrixWorld),
         object.material,
       );
       mesh.userData.surface = name;
+      if (this.filmCue && !this.visit?.rotors) foldFilm(mesh.geometry, name, this.visit?.reels);
       mesh.userData.assemblyPart = object.userData.assemblyPart;
       model.add(mesh);
       meshes.push(mesh);
     });
+    const reels = this.visit?.rotors?.attach(model, true) ?? [];
+    meshes.push(...reels);
     this.appearance.prepare(model);
     this.appearance.apply(model, 1);
-    this.appearance.setClarity(model, this.decryption.clarity);
+    this.appearance.setClarity(model, this.modelClarity());
     this.appearance.setTheme(model, this.themeAmount);
     const canvas = document.createElement("canvas");
     canvas.width = this.labelCanvas.width;
@@ -472,13 +573,16 @@ export class ArchiveScene {
     );
     label.position.set(-1.36, 3.04, 0.255);
     label.userData.assemblyPart = "cover";
+    this.visit?.stock?.mount(label);
+    this.visit?.stock?.print(label.material);
     label.userData.themeAmount = themeMaterial(label.material, "Printed_Canvas");
     label.userData.themeAmount.value = this.themeAmount;
     model.add(label);
     meshes.push(label);
     return {
       model,
-      setClarity: (value: number) => this.appearance.setClarity(model, value),
+      setView: (eyeZ: number) => this.visit?.rotors?.orderForView(reels, eyeZ),
+      setClarity: (value: number, spread = 0) => this.appearance.setClarity(model, value, spread),
       dispose: () => {
         for (const mesh of meshes) {
           mesh.geometry.dispose();
@@ -495,6 +599,8 @@ export class ArchiveScene {
     else this.decryption.leave();
     if (mode === "hidden") this.decryption.select();
     if (mode !== "archive") this.pendingPulse = null;
+    // 开场交接不是用户操作，首屏无需等待交互后的静置时间。
+    const enteringOverview = !this.looping && mode === "archive";
     this.looping = mode !== "hidden";
     if (!this.looping) {
       const canonical = fileLocation(fileAtSlot(this.selectedSlot));
@@ -506,7 +612,9 @@ export class ArchiveScene {
       }
       this.outgoing = [];
     }
-    this.lastInteraction = this.clock;
+    this.lastInteraction = enteringOverview ? -Infinity : this.clock;
+    // 开场交接不是交互选档：电影模式的波纹已由 Film 自身表现，残留的交互波纹不再带入总览。
+    if (enteringOverview) this.pulses = [];
     this.targetReveal = mode === "hidden" ? 0 : 1;
     this.targetDetail = mode === "detail" ? 1 : 0;
     this.dragging = false;
@@ -649,7 +757,6 @@ export class ArchiveScene {
     const changed = !sameCell(cell, this.selectedCell);
     if (this.looping && changed && this.loaded && this.lift.value > 0.0001) {
       const group = this.model.clone(true);
-      this.appearance.prepare(group);
       const label = group.children[group.children.length - 1] as THREE.Mesh;
       const canvas = document.createElement("canvas");
       canvas.width = 1024;
@@ -663,8 +770,9 @@ export class ArchiveScene {
         transparent: true,
         depthWrite: false,
       });
+      this.appearance.prepare(group);
       this.appearance.apply(group, ease(this.lift.value / 0.4));
-      this.appearance.setClarity(group, this.decryption.clarity);
+      this.appearance.setClarity(group, this.modelClarity());
       this.scene.add(group);
       this.outgoing.push({
         group,
@@ -672,7 +780,7 @@ export class ArchiveScene {
         cell: { ...this.selectedCell },
         lift: { ...this.lift },
         returnY: group.rotation.y !== 0 ? group.position.y : null,
-        clarity: this.decryption.clarity,
+        clarity: this.modelClarity(),
       });
       this.lift.value = 0;
       this.lift.velocity = 0;
@@ -708,18 +816,23 @@ export class ArchiveScene {
   private drawLabel(index: number) {
     if (!this.labelTexture) return;
     const c = this.labelCanvas.getContext("2d")!;
-    c.fillStyle = "#e6e2d9";
+    if (this.visit?.stock) {
+      this.visit.stock.draw(c, index);
+      this.labelTexture.needsUpdate = true;
+      return;
+    }
+    c.fillStyle = this.filmCue ? "#ddd3c9" : "#e6e2d9";
     c.fillRect(0, 0, 1024, 440);
     c.fillStyle = "#171713";
     c.fillRect(12, 12, 1000, 6);
     c.fillRect(12, 419, 1000, 3);
-    c.font = "bold 81px MiSans";
+    c.font = this.filmCue ? '76px "Rhine Novecento Bold", MiSans' : "bold 81px MiSans";
     c.fillText("RHINE LAB, LLC.", 22, 116);
-    c.font = "32px MiSans";
-    c.fillStyle = "#878476";
+    c.font = this.filmCue ? '38px "Rhine Novecento Normal", MiSans' : "32px MiSans";
+    c.fillStyle = this.filmCue ? "#514940" : "#878476";
     c.fillText("INTERNAL DATABASE", 25, 174);
     c.fillStyle = "#171713";
-    c.font = "bold 130px MiSans";
+    c.font = this.filmCue ? '118px "Rhine Novecento DemiBold", MiSans' : "bold 130px MiSans";
     c.fillText("NO." + String(index + 1).padStart(3, "0"), 22, 360);
     c.fillRect(782, 32, 221, 39);
     c.fillStyle = "#eee9de";
@@ -752,6 +865,7 @@ export class ArchiveScene {
       this.container,
       this.quality,
     );
+    this.openingProjection.copy(this.camera.projectionMatrix);
     this.ao.setSize(
       Math.max(1, Math.floor(dimensions.width * this.quality.aoResolution)),
       Math.max(1, Math.floor(dimensions.height * this.quality.aoResolution)),
@@ -1104,7 +1218,7 @@ export class ArchiveScene {
   }
   update(
     time: number,
-    cinematic?: { reveal: number; lift: number; zoom: number; time: number },
+    cinematic?: { reveal: number; lift: number; zoom: number; time: number; overview?: number },
   ) {
     const elapsed = Math.max(0, time - this.last || 0.016);
     const dt = Math.min(elapsed, 0.05);
@@ -1114,6 +1228,17 @@ export class ArchiveScene {
     this.flushHover();
     this.theme.beginFrame();
     themeEnvironment(this.scene, this.renderer, this.themeAmount);
+    if (this.visit) {
+      // The compositor applies ACES to the clear color too. Match the
+      // unlit end of the laminate node group to avoid a horizon seam.
+      const paper = 1 - this.themeAmount;
+      const bg = this.scene.background as THREE.Color;
+      bg.r += .36 * paper;
+      bg.g += .28 * paper;
+      bg.b += .237 * paper;
+      (this.scene.fog as THREE.Fog).color.copy(bg);
+      this.scene.getObjectByName("archive-floor")!.visible = !cinematic;
+    }
     const blend = 1 - Math.exp(-dt * (this.motion.selectionTransition ? 2.8 : 35));
     this.reveal = cinematic
       ? cinematic.reveal
@@ -1121,10 +1246,20 @@ export class ArchiveScene {
     this.rotation = this.targetDetail
       ? THREE.MathUtils.lerp(this.rotation, this.targetRotation, blend)
       : returnStep(this.rotation, dt, !this.motion.detailTransition);
+    const overview = cinematic?.overview ?? 0;
     const shot = cinematic?.time ?? 29.1;
+    const sourceFrame = (shot + 5) * 25;
+    this.visit?.update(cinematic ? sourceFrame : null, this.detail, this.themeAmount, overview);
+    const lens = this.filmCue && cinematic ? filmLens(sourceFrame) : null;
+    const rack = lens ? this.visit?.lighting : undefined;
+    if (this.filmCue) {
+      const strength = ease((sourceFrame - 715) / 3) * (1 - ease((sourceFrame - 821) / 19));
+      this.filmCue.value.set(lens ? filmLamp(sourceFrame) : 0, lens ? strength * (1 - overview) : 0,
+        lens ? 1 - .42 * overview : .58, lens ? ease((sourceFrame - 945) / 35) : this.detail);
+    }
     if (cinematic) {
       this.scanTime = shot;
-      this.scanBlend = 1;
+      this.scanBlend = 1 - overview;
     } else {
       this.scanTime += dt;
       this.scanBlend *= Math.exp(-dt * 3);
@@ -1175,7 +1310,7 @@ export class ArchiveScene {
     if (cinematic) {
       this.rail.value = 0;
       this.rail.velocity = 0;
-      this.lift.value = extraction(shot);
+      this.lift.value = lens ? THREE.MathUtils.lerp(filmLift(sourceFrame), .4, overview) : extraction(shot);
       this.lift.velocity = 0;
       this.shoulder.value = selectedRow;
       this.laneFocus.value = selectedLane;
@@ -1185,19 +1320,15 @@ export class ArchiveScene {
     }
     // Keep the illuminated set near the origin. Lateral navigation is a track
     // movement of the whole array, just like the existing front/back rail.
-    const trackX = cinematic ? 0 : this.columnCamera.value;
+    // X-001 在博客的首列。与镜头同步平移整个阵列，卡片相对槽位只做升降。
+    const trackX = this.columnCamera.value * (cinematic ? overview : 1);
     const center = {
       lane: this.columnCamera.value / COLUMN_SPACING + 2,
       row: (-this.rail.value - 2.17) / ROW_SPACING + 15.5,
     };
-    for (let i = 0; i < this.positions.length; i++) {
-      this.cells[i] =
-        cinematic || !this.looping ? poolCell(i) : visibleCell(i, center);
-      this.positions[i].set(
-        (this.cells[i].lane - 2) * COLUMN_SPACING,
-        -4.6,
-        (this.cells[i].row - 15.5) * ROW_SPACING,
-      );
+    if (!rack) {
+      for (let i = 0; i < this.cells.length; i++)
+        this.cells[i] = cinematic || !this.looping ? poolCell(i) : visibleCell(i, center);
     }
     this.pulses = this.pulses.filter((p) => time - p.time < 3.2);
     const aligningCopy = this.outgoing.some((o) => o.returnY !== null);
@@ -1211,7 +1342,7 @@ export class ArchiveScene {
       !aligningCopy &&
       time - this.lastInteraction > 2.5;
     this.idleGain = cinematic
-      ? 0
+      ? (this.motion.idleWave ? overview : 0)
       : THREE.MathUtils.lerp(
           this.idleGain,
           idle ? 1 : 0,
@@ -1222,28 +1353,29 @@ export class ArchiveScene {
       this.targetDetail || this.returnY !== null || aligningCopy ? 0 : 1,
       1 - Math.exp(-dt * 8),
     );
+    const filmHeight = (row: number, lane: number) => {
+      if (this.visit?.stock && row === selectedRow && lane === selectedLane && sourceFrame >= 756) {
+        const align = ease((sourceFrame - 756) / 12) * (1 - ease((sourceFrame - 819) / 25));
+        return THREE.MathUtils.lerp(filmField(0, 0, sourceFrame), this.visit.stock.topOffset() - this.lift.value, align);
+      }
+      if (this.visit && Number.isInteger(row) && (lane !== selectedLane || row !== selectedRow)) {
+        const n = row - selectedRow;
+        const l = THREE.MathUtils.clamp(lane - selectedLane, -2, 2);
+        if (rack) return this.visit.height(l, n);
+        return this.visit.height(l, THREE.MathUtils.clamp(n, -17, 14)) -
+          .102 * Math.min(6, Math.max(0, n - 14, -17 - n));
+      }
+      return filmField(row - selectedRow, lane - selectedLane, sourceFrame);
+    };
     const calculateField = (row: number, lane: number) => {
+      const worldRow = row + this.coordinateOrigin.row;
+      const worldLane = lane + this.coordinateOrigin.lane;
+      const drift = this.idleGain * idleWave(worldRow, worldLane, time);
+      if (lens) return drift + THREE.MathUtils.lerp(filmHeight(row, lane),
+        settlingWave(row - selectedRow, 26.56) * columnStrength(lane, selectedLane), overview);
       if (cinematic)
-        return cinematicField(
-          row,
-          lane,
-          shot,
-          this.shoulder.value,
-          this.laneFocus.value,
-        );
-      let height =
-        archiveWave(
-          row + this.coordinateOrigin.row,
-          lane + this.coordinateOrigin.lane,
-          this.scanTime,
-        ) *
-          this.scanBlend +
-        idleWave(
-          row + this.coordinateOrigin.row,
-          lane + this.coordinateOrigin.lane,
-          time,
-        ) *
-          this.idleGain;
+        return cinematicField(row, lane, shot, this.shoulder.value, this.laneFocus.value);
+      let height = archiveWave(worldRow, worldLane, this.scanTime) * this.scanBlend + drift;
       if (!cinematic && this.motion.selectionWave) {
         let ripple = 0;
         for (const p of this.pulses) {
@@ -1317,12 +1449,12 @@ export class ArchiveScene {
     const detail = this.detail;
     this.decryption.update(dt, detail > .78 && this.lift.value > 3.3, !this.motion.modelDecryption,
       cinematic ? shot + 5 : undefined);
-    this.appearance.apply(this.model, ease(this.lift.value / 0.4));
-    this.appearance.setClarity(this.model, this.decryption.clarity);
+    this.appearance.apply(this.model, ease(this.lift.value / 0.4), !cinematic && this.lift.value <= .401);
+    this.appearance.setClarity(this.model, this.modelClarity());
     // Reference 26.92–27.76: the array travels horizontally into a white field.
     const entry = cinematic ? ease((shot - 21.9) / 0.86) : this.reveal;
     const entranceTime = THREE.MathUtils.clamp((shot - 21.92) / 0.75, 0, 1);
-    const entryZ = cinematic
+    const entryZ = lens ? -17 * (1 - THREE.MathUtils.clamp((sourceFrame - 673) / 17, 0, 1)) ** 2 : cinematic
       ? -23 * (1 - entranceTime) ** 2
       : -28 * (1 - entry);
     for (let i = this.outgoing.length - 1; i >= 0; i--) {
@@ -1343,7 +1475,7 @@ export class ArchiveScene {
       const quality = ease(o.lift.value / 0.4);
       this.appearance.apply(o.group, quality);
       this.appearance.setTheme(o.group, this.theme.sample(o.cell, time));
-      o.clarity = this.motion.detailTransition ? o.clarity * Math.exp(-dt * 9) : 0;
+      o.clarity = this.motion.modelDecryption ? o.clarity * Math.exp(-dt * 9) : 0;
       this.appearance.setClarity(o.group, o.clarity);
       const { row, lane } = o.cell;
       o.group.rotation.x =
@@ -1410,11 +1542,19 @@ export class ArchiveScene {
       7.33,
       settle,
     );
-    const distance = THREE.MathUtils.lerp(
+    const openingAspect = lens && this.container.closest<HTMLElement>("[data-layout]")?.dataset.layout === "opening" ? this.container.clientWidth / this.container.clientHeight / (16 / 9) : 1;
+    // Keep the finite film rack inside the vertical gate on narrow screens.
+    // Widen only once the looping background is available for the lift.
+    const minGate = rack ? 1 - .31 * ease((sourceFrame - 746) / 32)
+      - .2 * ease((sourceFrame - 810) / 34) : 0;
+    const gateScale = Math.min(1, Math.max(minGate, openingAspect));
+    const openingSpan = (value: number) => value / gateScale;
+    const baseDistance = THREE.MathUtils.lerp(
       THREE.MathUtils.lerp(28 + 7 * orbit, 140, settle),
       72,
       detail,
     );
+    const distance = lens ? THREE.MathUtils.lerp(lens.distance, baseDistance, overview) : baseDistance;
     const arrayAim = new THREE.Vector3(
       -1.091,
       THREE.MathUtils.lerp(-2.55 + 0.4 * orbit, -0.045, settle),
@@ -1426,7 +1566,25 @@ export class ArchiveScene {
       Math.sin(elevation),
       Math.cos(yaw) * Math.cos(elevation),
     );
-    if (cinematic) {
+    if (lens) {
+      const { x, y } = lens;
+      const shotYaw = THREE.MathUtils.lerp(lens.yaw, yaw, overview);
+      const shotElevation = THREE.MathUtils.lerp(lens.elevation, elevation, overview);
+      viewDirection.set(-Math.sin(shotYaw) * Math.cos(shotElevation), Math.sin(shotElevation), Math.cos(shotYaw) * Math.cos(shotElevation));
+      const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0,1,0), viewDirection).normalize();
+      const up = new THREE.Vector3().crossVectors(viewDirection, right);
+      // Solve around the front plane, with no lateral offset on the file.
+      const pixelScale = 1080 / openingSpan(lens.span);
+      cameraAim.copy(chosen);
+      cameraAim.y += 1.85 + (this.model.position.y - chosen.y) * ease((sourceFrame - 732) / 11);
+      cameraAim.z += .206;
+      const horizontal = rack ? Math.min(1, openingAspect) : 1;
+      cameraAim.addScaledVector(right, (960 - x) * horizontal / pixelScale);
+      const register = this.visit?.stock
+        ? -31 * ease((sourceFrame-763)/22) * (1-ease((sourceFrame-816)/25))
+        : 9 * ease((sourceFrame-965)/20);
+      cameraAim.addScaledVector(up, (y - 540 + register) / pixelScale);
+    } else if (cinematic) {
       const earlyTurn = ease((shot - 27.3) / 1.3);
       const finalTurn = ease((shot - 28.6) / 5.4);
       const shotYaw =
@@ -1443,7 +1601,7 @@ export class ArchiveScene {
         .lerp(new THREE.Vector3(-0.277, 0.238, 0.931), detail)
         .normalize();
     }
-    if (cinematic) {
+    if (cinematic && !lens) {
       const pan = ease((shot - 25.4) / 0.95);
       const right = new THREE.Vector3()
         .crossVectors(new THREE.Vector3(0, 1, 0), viewDirection)
@@ -1453,7 +1611,7 @@ export class ArchiveScene {
         -2.05 * (1 - pan) * ease((shot - 24.2) / 0.8),
       );
     }
-    if (cinematic && shot >= 25.05 && shot <= 27.3) {
+    if (!lens && cinematic && shot >= 25.05 && shot <= 27.3) {
       // Frames 760–785: the camera carries the same physical column from the
       // right into the selected position while the neighboring crests subside.
       const pan = ease((shot - 25.4) / 1.05);
@@ -1477,7 +1635,7 @@ export class ArchiveScene {
       );
       cameraAim.lerp(anchorAim, ease((shot - 25.05) / 0.35));
     }
-    if (cinematic && shot > 27.3) {
+    if (!lens && cinematic && shot > 27.3) {
       const close = ease((shot - 27.3) / 6.7);
       const extractionCamera = ease((shot - 27.3) / 1.25);
       const screenX = THREE.MathUtils.lerp(
@@ -1506,7 +1664,9 @@ export class ArchiveScene {
     }
     const framing = archiveFraming(this.container.clientWidth, this.container.clientHeight, span, detail,
       this.container.closest<HTMLElement>("[data-layout]")?.dataset.layout === "compact");
-    if (!cinematic) {
+    if (!cinematic || overview > 0) {
+      const filmAim = overview > 0 ? cameraAim.clone() : null;
+      if (filmAim) cameraAim.copy(arrayAim);
       const right = new THREE.Vector3()
         .crossVectors(new THREE.Vector3(0, 1, 0), viewDirection)
         .normalize();
@@ -1528,6 +1688,7 @@ export class ArchiveScene {
       detailAim.addScaledVector(right, (0.5 - framing.detailX) * width / pixelScale);
       detailAim.addScaledVector(up, (framing.detailY - 0.5) * height / pixelScale);
       cameraAim.lerp(detailAim, detail);
+      if (filmAim) cameraAim.lerp(filmAim, 1 - overview);
     }
     const cameraPosition = cameraAim
       .clone()
@@ -1540,13 +1701,29 @@ export class ArchiveScene {
     this.camera.position.lerp(cameraPosition, cameraBlend);
     this.cameraAim.lerp(cameraAim, cameraBlend);
     this.camera.lookAt(this.cameraAim);
+    const shotSpan = openingSpan(lens?.span ?? THREE.MathUtils.lerp(span, 5.9, detail));
+    const viewSpan = cinematic ? THREE.MathUtils.lerp(shotSpan, framing.span, overview) : framing.span;
     this.camera.fov = THREE.MathUtils.lerp(
       this.camera.fov,
       THREE.MathUtils.radToDeg(
-        2 * Math.atan((cinematic ? THREE.MathUtils.lerp(span, 5.9, detail) : framing.span) / (2 * distance)),
+        2 * Math.atan(viewSpan / (2 * distance)),
       ),
       cameraBlend,
     );
+    const gateZ = chosen.z + .206;
+    if (this.visit?.lighting) {
+      const { standard, wall } = this.visit.lighting.finish;
+      // The opening consists solely of Standard emission surfaces. Present them
+      // directly and resume ACES when the interactive physical materials enter.
+      standard.value = !!rack && sourceFrame < 756 && this.themeAmount === 0;
+      if (standard.value) (this.scene.background as THREE.Color).setHex(0xeae5e2);
+      wall.visible = standard.value && sourceFrame >= 673 && sourceFrame < 738;
+      wall.position.set(0, -4.6, gateZ);
+    }
+    if (rack?.blend) {
+      this.camera.fov = rack.camera(this.camera.position, this.cameraAim, this.camera.fov, gateScale, gateZ);
+      this.camera.lookAt(this.cameraAim);
+    }
     const fog = this.scene.fog as THREE.Fog;
     // The camera position is damped after its target distance changes. Anchor
     // fog to the rendered camera, or entry puts the array behind the far plane
@@ -1555,39 +1732,70 @@ export class ArchiveScene {
     fog.near = renderedDistance + THREE.MathUtils.lerp(5, -1, detail);
     fog.far = renderedDistance + THREE.MathUtils.lerp(25, 12, detail);
 
+    if (lens) {
+      fog.near += 4 * (1-detail) * (1-overview);
+      fog.far += 5 * (1-detail) * (1-overview);
+    }
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
+    // SSAOPass 只在 setSize 时复制投影。随镜头收尾同步到总览，避免切换布局时阴影突变。
+    if (overview > 0 && this.ao.enabled) {
+      const uniforms = this.ao.ssaoMaterial.uniforms;
+      const projection: THREE.Matrix4 = uniforms.cameraProjectionMatrix.value;
+      const from = this.openingProjection.elements;
+      const to = this.camera.projectionMatrix.elements;
+      for (let i = 0; i < 16; i++)
+        projection.elements[i] = THREE.MathUtils.lerp(from[i], to[i], overview);
+      uniforms.cameraInverseProjectionMatrix.value.copy(projection).invert();
+    }
 
     // 保留完整阵列投影，只压缩主画面和拾取共用的实例索引。
     const hidden = new Set(this.outgoing.map((o) => cellKey(o.cell)));
-    hidden.add(cellKey(this.selectedCell));
+    const pitch = lens && this.visit ? this.visit.pitch.value : ROW_SPACING;
+    const trackZ = entryZ + this.rail.value + (selectedRow-15.5)*(ROW_SPACING-pitch);
+    const drawCells: ArchiveCell[] = rack ? [] : this.cells;
+    if (rack) {
+      // Film 的 240 个托盘只用于开场，不改写交互阵列的循环槽位。
+      for (let l = -2; l <= 2; l++)
+        for (let n = l > 0 ? -39 : -19; n <= 20; n++)
+          drawCells.push({lane: selectedLane + l, row: selectedRow + n});
+    }
+    this.model.visible = !this.visit || !lens || sourceFrame >= 756;
+    if (this.model.visible) hidden.add(cellKey(this.selectedCell));
     this.drawCoverage.update(this.camera);
     this.shadowCoverage.begin();
     this.drawnCells.length = 0;
     this.matrixUpdates ??= new InstanceUpdates(this.instances[0].instanceMatrix);
     if (this.themeAttribute)
       this.themeUpdates ??= new InstanceUpdates(this.themeAttribute);
-    for (let i = 0; i < this.positions.length; i++) {
-      const cell = this.cells[i];
-      if (hidden.has(cellKey(cell)) || ((cinematic || !this.looping) && i >= 160)) continue;
+    for (let i = 0; i < drawCells.length; i++) {
+      const cell = drawCells[i];
+      if (hidden.has(cellKey(cell)) || (!rack && (cinematic || !this.looping) && i >= 160)) continue;
       const { row, lane } = cell;
-      const p = this.positions[i];
-      const x = p.x - trackX;
-      const y = p.y + field(row, lane) + hoverLift(cell);
-      const z = p.z + entryZ + this.rail.value;
-      const slope = field(row + 0.5, lane) - field(row - 0.5, lane);
+      const x = (lane - 2) * COLUMN_SPACING - trackX;
+      const height = rack && !this.model.visible && sameCell(cell, this.selectedCell)
+        ? this.visit!.height(0, 0) : field(row, lane);
+      const y = -4.6 + height + hoverLift(cell);
+      const z = (row - 15.5) * pitch + trackZ;
+      const tilt = lens && this.visit ? overview : 1;
+      const slope = tilt && (field(row + .5, lane) - field(row - .5, lane)) * tilt;
       this.dummy.position.set(x, y, z);
       this.dummy.rotation.set(slope * 0.024 * (1 - detail), 0, 0);
+      this.dummy.scale.set(1, 1, lens && this.visit ? .76 + .24 * overview : 1);
+      if (rack?.blend && !rack.pose(this.dummy, lane - selectedLane, row - selectedRow, gateZ)) continue;
       this.dummy.updateMatrix();
       this.shadowCoverage.add(this.dummy.matrix);
-      if (!this.drawCoverage.contains(x, y, z)) continue;
+      const pos = this.dummy.position;
+      if (!this.drawCoverage.contains(pos.x, pos.y, pos.z)) continue;
       const index = this.drawnCells.length;
       this.drawnCells.push(cell);
+      this.visit?.lighting?.index(index, lane - selectedLane, row - selectedRow);
       this.themeUpdates?.scalar(index, this.theme.sample(cell, time));
       this.matrixUpdates.set(index * 16, this.dummy.matrix.elements);
     }
     const instancesChanged = this.instances[0].count !== this.drawnCells.length;
-    const matricesChanged = this.matrixUpdates.commit();
+    const indicesChanged = this.visit?.lighting?.commit() ?? false;
+    const matricesChanged = this.matrixUpdates.commit() || indicesChanged;
     const shadowsChanged = this.shadowCoverage.commit();
     for (const inst of this.instances) inst.count = this.drawnCells.length;
     if (matricesChanged || instancesChanged || !this.instances[0].boundingSphere)
@@ -1635,6 +1843,11 @@ export class ArchiveScene {
       (THREE.MathUtils.lerp(0.0003, 0.0008, detail) *
         this.quality.depthOfField) /
       100;
+    if (rack?.blend) {
+      bokehUniforms.focus.value = THREE.MathUtils.lerp(-focalPoint.z, rack.focus, rack.blend);
+      bokehUniforms.aperture.value = THREE.MathUtils.lerp(bokehUniforms.aperture.value,
+        rack.aperture * this.quality.depthOfField / 100, rack.blend);
+    }
     this.renderer.info.reset();
     // 模拟与拾取继续每帧执行；只有画面输入完全一致时才复用上一帧合成结果。
     const state = this.renderState;
@@ -1644,6 +1857,7 @@ export class ArchiveScene {
       state.invalidate();
     } else {
       state.begin();
+      if (this.filmCue) state.floats(...this.filmCue.value.toArray());
       state.floats(
         ...this.camera.projectionMatrix.elements,
         ...this.camera.matrixWorldInverse.elements,
@@ -1667,25 +1881,8 @@ export class ArchiveScene {
           ...object.normalMatrix.elements,
           ...object.matrixWorld.elements,
         );
-        const mat = object.material as THREE.MeshPhysicalMaterial;
-        // 只跟踪应用侧写入的材质输入，不跟随 three 渲染期自增的计数器。
-        state.add(object.geometry.id, mat.uuid, mat.map?.uuid, mat.map?.version ?? 0);
-        state.floats(
-          mat.opacity,
-          mat.roughness,
-          mat.metalness,
-          mat.transmission,
-          mat.thickness,
-          mat.attenuationDistance,
-          mat.clearcoat,
-          mat.clearcoatRoughness,
-          mat.color.r,
-          mat.color.g,
-          mat.color.b,
-          mat.attenuationColor?.r ?? 0,
-          mat.attenuationColor?.g ?? 0,
-          mat.attenuationColor?.b ?? 0,
-        );
+        state.add(object.geometry.id);
+        state.material(object.material);
         for (const name of ["appearance", "glassClarity", "themeAmount"])
           state.floats(object.userData[name]?.value ?? 0);
         if (object instanceof THREE.InstancedMesh)
@@ -1714,7 +1911,10 @@ export class ArchiveScene {
     // 跳过实际绘制的模拟帧不能清除尚未提交的阴影更新。由 Three 在绘制后复位。
     const shadowMap = this.renderer.shadowMap;
     shadowMap.needsUpdate = shadow.end() || this.light.shadow.needsUpdate || shadowMap.needsUpdate;
-    this.composer.render();
+    if (rack && !this.model.visible && this.ao.enabled) {
+      this.ao.enabled = false;
+      try { this.composer.render(); } finally { this.ao.enabled = true; }
+    } else this.composer.render();
   }
   projectCard(x: number, y: number) {
     this.model.updateMatrixWorld(true);
@@ -1722,6 +1922,9 @@ export class ArchiveScene {
       .localToWorld(new THREE.Vector3(x, y, 0.255))
       .project(this.camera);
     return [(p.x + 1) * this.container.clientWidth / 2, (1 - p.y) * this.container.clientHeight / 2];
+  }
+  private modelClarity() {
+    return this.motion.modelDecryption ? this.decryption.clarity : this.targetDetail;
   }
   get decryptionFrame() { return this.decryption.frame; }
   finishDecryption() { this.decryption.finish(); }
@@ -1737,11 +1940,18 @@ export class ArchiveScene {
       return [Math.round((p.x + 1) * this.container.clientWidth / 2), Math.round((1 - p.y) * this.container.clientHeight / 2)];
     };
     return {
-      decryption: { ...this.decryption.frame, clarity: this.decryption.clarity },
+      visit: this.visit?.tray.attributes.position.count,
+      lighting: !!this.visit?.lighting,
+      hero: !!this.visit?.stock?.hero,
+      stock: !!this.visit?.stock,
+      rotors: this.visit?.rotors?.counts,
+      surfaces: this.model.children.map(m => m.userData.surface ?? "Label"),
+      film: this.filmCue?.value.toArray(),
+      decryption: { ...this.decryption.frame, clarity: this.decryption.clarity, modelClarity: this.modelClarity() },
       topLeft: project(-2.5, 3.7, 0),
       topRight: project(2.5, 3.7, 0),
-      labelTopLeft: project(-1.855, 3.27, 0.255),
-      labelBottomLeft: project(-1.855, 2.81, 0.255),
+      labelTopLeft: this.visit?.stock ? project(paperLeft, paperTop, .22) : project(-1.855, 3.27, 0.255),
+      labelBottomLeft: this.visit?.stock ? project(paperLeft, paperTop - paperHeight, .22) : project(-1.855, 2.81, 0.255),
       modelPosition: this.model.position
         .toArray()
         .map((v) => Math.round(v * 10000) / 10000),
@@ -1754,7 +1964,7 @@ export class ArchiveScene {
       renderedFrames: this.renderedFrames,
       reusedFrames: this.reusedFrames,
       triangles: this.renderer.info.render.triangles,
-      archiveCount: this.positions.length,
+      archiveCount: this.cells.length,
       returningFiles: this.outgoing.length,
       selectionPhase: this.pendingPulse
         ? "lifting"
