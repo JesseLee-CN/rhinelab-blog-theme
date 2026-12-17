@@ -266,7 +266,7 @@ try {
         // Focus order inside the panel (no trap, logical order).
         await page.focus("#entry-username");
         const order = [];
-        for (let i = 0; i < 4; i++) {
+        for (let i = 0; i < 5; i++) {
           await page.keyboard.press("Tab");
           order.push(
             await page.evaluate(
@@ -278,9 +278,9 @@ try {
           );
         }
         check(
-          `${label}: tab order username -> password -> submit -> register -> guest`,
+          `${label}: tab order username -> password -> reveal -> submit -> register -> guest`,
           order.join(",") ===
-            "entry-password,entry-submit,entry-register,guest",
+            "entry-password,entry-reveal,entry-submit,entry-register,guest",
           order.join(","),
         );
         // Value survives rotation and the layout stays usable.

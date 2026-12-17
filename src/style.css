@@ -2304,10 +2304,52 @@ button {
 }
 /* The rack shader already computes the four gate falloffs in Window space. */
 [data-visit-lighting="true"][data-mode="boot"]:is([data-boot="array"], [data-boot="select"]) .scene-atmosphere {
-  visibility: hidden;
+  opacity: calc(1 - var(--film-label-opacity, 1));
+  transition: none;
+}
+[data-visit-lighting="true"][data-boot="done"] .archive-atmosphere {
+  transition: none;
 }
 [data-film="true"][data-mode="boot"][data-boot="inspect"] .scene-atmosphere {
   background:
     linear-gradient(180deg,rgba(var(--theme-paper-rgb),.64),transparent 31%),
     radial-gradient(ellipse at 48% 56%, transparent 40%, rgba(var(--theme-paper-rgb), .65) 84%);
+}
+
+/* 镜头落稳前撤去取景标记。总览从分隔线的方点展开，底部控件随后就位。 */
+[data-film="true"][data-boot="select"] :is(.archive-callout, .skip:hover),
+[data-mobile-boot="true"] .mobile-entry {
+  opacity: var(--film-label-opacity, 1);
+}
+[data-film="true"][data-boot="select"] .cinema-caption {
+  opacity: calc(.88 * var(--film-label-opacity, 1));
+}
+[data-film="true"][data-boot="select"] .skip:not(:hover) {
+  opacity: calc(.55 * var(--film-label-opacity, 1));
+}
+/* 小屏切换布局时角标会换位，退场时覆盖开场逐帧写入的行内透明度。 */
+[data-mobile-boot="true"] [data-boot="select"] :is(.brand, .powered) {
+  opacity: var(--film-label-opacity, 1) !important;
+}
+/* 选中档案后先排好列导航，交接时只需改变透明度和位移。 */
+[data-film="true"][data-mode="boot"][data-boot="select"] .column-navigation {
+  display: flex;
+  opacity: 0;
+}
+.film-arrival .archive-callout {
+  animation: archive-arrive .42s ease-out;
+}
+.film-arrival .callout-rule {
+  transform-origin: left;
+  transition-duration: .52s;
+}
+.film-arrival :is(.archive-counter, .archive-navigation, .column-navigation, .archive-hint) {
+  animation: archive-arrive .45s .09s ease-out backwards;
+}
+.film-arrival :is(.file-summary, .read-file) {
+  transition-delay: .14s;
+  transition-duration: .45s;
+}
+@keyframes archive-arrive {
+  from { opacity: 0; translate: 0 12px; }
 }

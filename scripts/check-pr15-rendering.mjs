@@ -23,13 +23,36 @@ try {
   await page.waitForFunction(() => window.bench, null, { timeout: 60000 });
   results.push(
     ...(await page.evaluate(async () => {
-      bench.scene.warmupFilm();
-      await bench.prepare("static", { quality: { shadows: 1024 } });
       const scene = bench.scene,
         canvas = scene.renderer.domElement,
         checks = [];
       const record = (name, passed) =>
         checks.push({ name, passed: Boolean(passed) });
+      const { overviewBlend } = await import("/src/film-motion.ts");
+      const frame = f => {
+        const time = f / 25 - 5;
+        scene.update(scene.clock + 1 / 25, { time, overview: overviewBlend(time), reveal: 1, zoom: 0, lift: 0 });
+      };
+      // 必须在首次交互绘制之前检查，避免基准场景本身提前填满程序缓存。
+      scene.warmupFilm();
+      const programs = scene.renderer.info.programs.length;
+      scene.setMode("hidden");
+      for (const f of [672.6, 673, 710, 755, 756, 775, 790, 804]) frame(f);
+      const aoProjection = scene.ao.ssaoMaterial.uniforms.cameraProjectionMatrix.value.clone();
+      const mutations = new MutationObserver(() => {});
+      mutations.observe(canvas, { attributeFilter: ["width", "height"] });
+      scene.resize();
+      record("overview resize preserves the closing shot's AO projection",
+        aoProjection.elements.every((v, i) =>
+          Math.abs(v - scene.ao.ssaoMaterial.uniforms.cameraProjectionMatrix.value.elements[i]) < .02));
+      record("same-size handoff keeps the drawing buffer", mutations.takeRecords().length === 0);
+      mutations.disconnect();
+      scene.setMode("archive");
+      scene.update(scene.clock + 1 / 25);
+      record("Film warmup covers rack, light well, selected card and overview",
+        scene.renderer.info.programs.length === programs);
+
+      await bench.prepare("static", { quality: { shadows: 1024 } });
       const pick = scene.pickCell.bind(scene);
       const events = [];
       scene.pickCell = (x, y) => {
@@ -154,11 +177,6 @@ try {
       record("Film loads the Visit rack, shell and rotors", stats.lighting && stats.hero && stats.stock && stats.rotors);
       scene.setMode("hidden");
       scene.select(0);
-      const { overviewBlend } = await import("/src/film-motion.ts");
-      const frame = f => {
-        const time = f / 25 - 5;
-        scene.update(scene.clock + 1 / 25, { time, overview: overviewBlend(time), reveal: 1, zoom: 0, lift: 0 });
-      };
       frame(711);
       record("opening uses a lit rack within the instance pool",
         !scene.model.visible && scene.drawnCells.length > 0 &&

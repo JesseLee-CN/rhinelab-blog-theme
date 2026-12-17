@@ -1,4 +1,4 @@
-import { overviewBlend, overviewEnd } from "./film-motion";
+import { filmAnnotation, overviewBlend, overviewEnd, labelFadeDuration } from "./film-motion";
 import { filmEnabled } from "./film-enabled";
 import { InspectionOverlay } from "./inspection-overlay";
 import { DocumentDecryption } from "./document-decryption";
@@ -364,17 +364,18 @@ let previousLayout = "";
 function fit() {
   const stage = $("#stage");
   const viewport = $("#viewport");
+  const { clientWidth, clientHeight } = viewport;
   const coarse = matchMedia("(pointer: coarse)").matches;
   const reference = reviewParams.has("time") || reviewParams.get("review") === "1";
   const { width, height, scale, kind } = mode === "boot" && !reference
-    ? openingLayout(viewport.clientWidth, viewport.clientHeight)
-    : viewportLayout(viewport.clientWidth, viewport.clientHeight, coarse, mode === "boot");
+    ? openingLayout(clientWidth, clientHeight)
+    : viewportLayout(clientWidth, clientHeight, coarse, mode === "boot");
   stage.style.width = `${width}px`;
   stage.style.height = `${height}px`;
   stage.style.transform = `translate(-50%, -50%) scale(${scale})`;
   stage.dataset.layout = kind;
   stage.dataset.touch = String(coarse);
-  viewport.dataset.mobileBoot = String(mode === "boot" && !reference && (coarse || viewport.clientWidth < 1100));
+  viewport.dataset.mobileBoot = String(mode === "boot" && !reference && (coarse || clientWidth < 1100));
   stage.style.setProperty("--stage-scale", String(scale));
   stage.style.setProperty("--opening-width", `${width}px`);
   stage.style.setProperty("--opening-height", `${height}px`);
@@ -382,9 +383,9 @@ function fit() {
   stage.dataset.openingPortrait = String(width < height);
   // The software keyboard resizes dialogs without recomposing the 3D scene.
   const visible = window.visualViewport;
-  const stageTop = (viewport.clientHeight - height * scale) / 2;
+  const stageTop = (clientHeight - height * scale) / 2;
   stage.style.setProperty("--modal-top", `${Math.max(0, (visible?.offsetTop ?? 0) - stageTop) / scale}px`);
-  stage.style.setProperty("--modal-height", `${Math.min(height, (visible?.height ?? viewport.clientHeight) / scale)}px`);
+  stage.style.setProperty("--modal-height", `${Math.min(height, (visible?.height ?? clientHeight) / scale)}px`);
   $("#viewport").style.setProperty("--scale", String(scale));
   const marks = document.querySelector("#inspection-marks");
   marks?.setAttribute("viewBox", `0 0 ${width} ${height}`);
@@ -396,8 +397,8 @@ function fit() {
   }
   entryFeature.resize();
   entryFeature.setStageRect({
-    left: viewport.clientWidth / 2 - (width * scale) / 2,
-    top: viewport.clientHeight / 2 - (height * scale) / 2,
+    left: clientWidth / 2 - (width * scale) / 2,
+    top: clientHeight / 2 - (height * scale) / 2,
     width: width * scale,
     height: height * scale,
   });
@@ -422,8 +423,11 @@ $("#file-ticks").innerHTML = columnFiles(fileLocation(selected).lane)
   .join("");
 const fileTicks = [...$("#file-ticks").querySelectorAll<HTMLButtonElement>("button")];
 
-function setMode(next: Mode) {
+function setMode(next: Mode, filmArrival = false) {
   const previousMode = mode;
+  // 跳过开场、重播或从详情返回时，不沿用上一次的入场效果。
+  $("#stage").classList.toggle("film-arrival", filmArrival);
+  $("#viewport").style.removeProperty("--film-label-opacity");
   rollingTitles.forEach(title => title.update({ animated: motionActive("rollingText") && next === "archive" }));
   if (next !== "archive") {
     rollingTitles.forEach(title => title.finish());
@@ -1065,7 +1069,8 @@ window.addEventListener("pageshow", (event) => {
   scene?.setInputSuspended(false);
 });
 
-const ease = (t: number) => {  t = Math.max(0, Math.min(1, t));
+const ease = (t: number) => {
+  t = Math.max(0, Math.min(1, t));
   return t * t * (3 - 2 * t);
 };
 function bootFrame(t: number) {
@@ -1100,27 +1105,35 @@ function bootFrame(t: number) {
     $("#stage").dataset.boot = step;
     lastStep = step;
   }
-  $("#cinema-caption").textContent = caption;
-  $(".file-title").firstChild!.textContent =
-    step === "array"
-      ? "SELECTING FILES...".slice(0, Math.max(0, Math.floor((t - 21.94) * 18)))
-      : "FILE NUMBER: ";
+  const captionNode = $("#cinema-caption");
+  if (captionNode.textContent !== caption) captionNode.textContent = caption;
   $("#stage").style.setProperty(
     "--entry-opacity",
     String(ease((t - 21.9) / 0.13)),
   );
-  $(".callout-rule").style.transform = `scaleX(${ease((t - 22.08) / 0.9)})`;
+  const handoff = filmEnabled && frozenTime === null && motionActive("surfaceTransitions");
+  let title: string, ruleScale: number;
   if (filmEnabled && t >= 21.9) {
-    const f = Math.floor((t+5)*25+1e-5);
-    const selecting = [674,676,678,679,681,683,684,686,688,691,691,693,694,696,698];
-    const selectedFrames = [765,765,766,767,768,768,769,769,770,771,771,772,773,773,774,775,775,776];
-    const dots = f >= 741 ? f-741 : f <= 725 ? f-703 : -1;
-    $(".file-title").firstChild!.textContent = f < 764 ?
-      "SELECTING FILES".slice(0, selecting.filter(k=>k<=f).length) + ".".repeat(Math.max(0,Math.min(3,1+Math.floor(dots/5)))) :
-      ("FILE NUMBER: "+records[selected].id).slice(0,selectedFrames.filter(k=>k<=f).length);
-    $(".film-finders").hidden = f < 677 || f > 826;
-    $(".callout-rule").style.transform = `scaleX(${(1-(1-Math.max(0,Math.min(1,(f-676)/42)))**3)*(1-ease((f-820)/13))})`;
+    const annotation = filmAnnotation(motion.f, records[selected].id);
+    title = annotation.title;
+    ruleScale = annotation.ruleScale;
+    const finders = $(".film-finders");
+    if (finders.hidden !== annotation.hideFinders) finders.hidden = annotation.hideFinders;
+    // 在原镜头的最后 360 ms 收起标注，切换布局时不露出两套字号和位置。
+    if (handoff && t > overviewEnd - labelFadeDuration) {
+      const opacity = ease((overviewEnd - t) / labelFadeDuration);
+      $("#viewport").style.setProperty("--film-label-opacity", String(opacity));
+      ruleScale *= opacity;
+    }
+  } else {
+    title = step === "array"
+      ? "SELECTING FILES...".slice(0, Math.max(0, Math.floor((t - 21.94) * 18)))
+      : "FILE NUMBER: ";
+    ruleScale = ease((t - 22.08) / 0.9);
   }
+  const titleNode = $(".file-title").firstChild!;
+  if (titleNode.textContent !== title) titleNode.textContent = title;
+  $(".callout-rule").style.transform = `scaleX(${ruleScale})`;
   const reveal = ease((t - 22) / 0.4),
     lift = ease((t - 26) / 1.8),
     zoom = 0.55 * ease((t - 27.3) / 1.65) + 0.45 * ease((t - 29.0) / 5.0);
@@ -1128,7 +1141,7 @@ function bootFrame(t: number) {
   // X-001 is selected; it never auto-opens the file detail.
   const overview = filmEnabled && frozenTime === null ? overviewBlend(t) : 0;
   if (frozenTime === null && t >= (filmEnabled ? overviewEnd : 26)) {
-    setMode("archive");
+    setMode("archive", handoff);
     return undefined;
   }
   return { reveal, lift, zoom, time: t, overview };

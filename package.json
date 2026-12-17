@@ -23,6 +23,7 @@
     "check:reader-content": "node --experimental-strip-types scripts/reading/verify-content.mjs",
     "check:render-updates": "node --experimental-strip-types --test scripts/check-render-updates.mjs scripts/check-pr15-port.mjs",
     "check:render-browser": "npm run prepare:assets && node scripts/check-pr15-rendering.mjs",
+    "measure:boot": "node scripts/measure-boot.mjs",
     "check:pwa-redirect": "node --test scripts/check-pwa-redirect.mjs",
     "check:motion-preferences": "node --experimental-strip-types scripts/check-motion-preferences.mjs",
     "build:performance": "node scripts/build-performance.mjs",

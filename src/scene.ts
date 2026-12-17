@@ -44,6 +44,7 @@ import { ArchiveDrag, ArchivePlaneMomentum, type DragAxis, type DragProjection, 
 import { assetUrl as publicAsset } from "./asset-url";
 import { fullMotion, reducedMotion, type MotionPreferences } from "./motion-preferences";
 import {
+  smooth as ease,
   archiveWave,
   extraction,
   baselineSelectionWave,
@@ -57,10 +58,6 @@ import {
   returnStep,
 } from "./motion";
 
-const ease = (t: number) => {
-  t = THREE.MathUtils.clamp(t, 0, 1);
-  return t * t * t * (t * (t * 6 - 15) + 10);
-};
 // Only the structural shell survives in the full Visit experiment.
 const stockShell = new Set(["Frosted_Polymer", "Ivory_Edges", "Optical_Diffuser",
   "Titanium_Fasteners", "Index_Inlay"]);
@@ -74,6 +71,7 @@ export class ArchiveScene {
   private output = new OutputPass();
   private composer: EffectComposer;
   private ao: SharedDepthAO;
+  private readonly openingProjection = new THREE.Matrix4();
   private bokeh: SharedDepthBokeh;
   private instances: THREE.InstancedMesh[] = [];
   private matrixUpdates?: InstanceUpdates;
@@ -483,19 +481,35 @@ export class ArchiveScene {
     const bank = this.instances[0];
     const count = bank.count;
     bank.count = 1;
+    const wall = this.visit.lighting?.finish.wall;
+    const shadow = this.shadowCoverage.mesh;
+    const shadowCount = shadow.count;
+    const target = this.renderer.getRenderTarget();
     const screen = this.composer.renderToScreen;
     const ao = this.ao.enabled;
     this.composer.renderToScreen = false;
     try {
       this.visit.update(null, 0, this.themeAmount);
+      if (wall) wall.visible = true;
       this.scene.updateMatrixWorld(true);
       this.ao.enabled = false;
       this.appearance.apply(this.model, 1, true);
       this.composer.render();
+      if (wall) wall.visible = false;
+      // 等首轮绘制初始化灯光后，再预热阵列和单卡的两种阴影程序。
+      shadow.count = 1;
+      this.renderer.shadowMap.needsUpdate = true;
       this.ao.enabled = ao;
       this.appearance.apply(this.model, 1, false);
       this.composer.render();
+      // F756 的磨砂外壳仍在低位，但已离开阵列。沿用合成器的线性色彩空间。
+      this.appearance.apply(this.model, 0, false);
+      this.renderer.setRenderTarget(this.composer.readBuffer);
+      this.renderer.compile(this.model, this.camera, this.scene);
     } finally {
+      this.renderer.setRenderTarget(target);
+      if (wall) wall.visible = false;
+      shadow.count = shadowCount;
       this.ao.enabled = ao;
       bank.count = count;
       this.composer.renderToScreen = screen;
@@ -851,6 +865,7 @@ export class ArchiveScene {
       this.container,
       this.quality,
     );
+    this.openingProjection.copy(this.camera.projectionMatrix);
     this.ao.setSize(
       Math.max(1, Math.floor(dimensions.width * this.quality.aoResolution)),
       Math.max(1, Math.floor(dimensions.height * this.quality.aoResolution)),
@@ -1723,6 +1738,16 @@ export class ArchiveScene {
     }
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
+    // SSAOPass 只在 setSize 时复制投影。随镜头收尾同步到总览，避免切换布局时阴影突变。
+    if (overview > 0 && this.ao.enabled) {
+      const uniforms = this.ao.ssaoMaterial.uniforms;
+      const projection: THREE.Matrix4 = uniforms.cameraProjectionMatrix.value;
+      const from = this.openingProjection.elements;
+      const to = this.camera.projectionMatrix.elements;
+      for (let i = 0; i < 16; i++)
+        projection.elements[i] = THREE.MathUtils.lerp(from[i], to[i], overview);
+      uniforms.cameraInverseProjectionMatrix.value.copy(projection).invert();
+    }
 
     // 保留完整阵列投影，只压缩主画面和拾取共用的实例索引。
     const hidden = new Set(this.outgoing.map((o) => cellKey(o.cell)));

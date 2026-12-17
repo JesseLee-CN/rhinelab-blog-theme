@@ -155,6 +155,29 @@ export function filmLamp(f: number) {
 // Keep the final selection on screen while the lens settles into overview.
 const overviewStart = 26;
 export const overviewEnd = 27.2;
+export const labelFadeDuration = 0.36;
 export function overviewBlend(time: number) {
   return smooth((time - overviewStart) / (overviewEnd - overviewStart));
+}
+
+// 标注按原片的 25 fps 帧号切字。开发预览允许继续播放总览交接后的原片镜头。
+const selectingFrames = [674, 676, 678, 679, 681, 683, 684, 686, 688, 691, 691, 693, 694, 696, 698];
+const selectedFrames = [765, 765, 766, 767, 768, 768, 769, 769, 770, 771, 771, 772, 773, 773, 774, 775, 775, 776];
+
+export function filmAnnotation(frame: number, id: string) {
+  const selecting = frame < 764;
+  const keys = selecting ? selectingFrames : selectedFrames;
+  let count = 0;
+  while (count < keys.length && keys[count] <= frame) count++;
+  const dots = frame >= 741 ? frame - 741 : frame <= 725 ? frame - 703 : -1;
+  const title = selecting
+    ? "SELECTING FILES".slice(0, count) + ".".repeat(Math.max(0, Math.min(3, 1 + Math.floor(dots / 5))))
+    : ("FILE NUMBER: " + id).slice(0, count);
+  const enter = Math.max(0, Math.min(1, (frame - 676) / 42));
+  const exit = Math.max(0, Math.min(1, (frame - 820) / 13));
+  return {
+    title,
+    ruleScale: (1 - (1 - enter) ** 3) * (1 - exit * exit * (3 - 2 * exit)),
+    hideFinders: frame < 677 || frame > 826,
+  };
 }

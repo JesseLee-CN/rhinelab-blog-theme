@@ -8,7 +8,7 @@ globalThis.location = { search: "?film=0" };
 assert.equal((await import("../src/film-enabled.ts?legacy")).filmEnabled, false);
 globalThis.location = { search: "" };
 assert.equal((await import("../src/film-enabled.ts")).filmEnabled, true);
-const { filmLens, filmField, filmLift, filmLamp } =
+const { filmLens, filmField, filmLift, filmLamp, filmAnnotation, overviewBlend, overviewEnd } =
   await import("../src/film-motion.ts");
 const { decryptionFrame, DecryptionController } =
   await import("../src/decryption.ts");
@@ -241,3 +241,10 @@ const rotors = await visitAsset("rotors.bin");
   }
 }
 console.log("Film lens, lamp, waves, reveal, return and folded assembly passed.");
+
+assert.equal(overviewBlend(26), 0);
+assert.equal(overviewBlend(overviewEnd), 1);
+assert.equal(filmAnnotation(713, "X-001").title, "SELECTING FILES...");
+assert.equal(filmAnnotation(776, "X-001").title, "FILE NUMBER: X-001");
+assert.equal(filmAnnotation(804, "X-001").ruleScale, 1);
+assert.equal(filmAnnotation(833, "X-001").ruleScale, 0);

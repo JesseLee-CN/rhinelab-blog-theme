@@ -168,7 +168,10 @@ git remote -v
 `/lab/?film=0` 使用旧版材质和镜头，不请求 Visit 数据，也不修改偏好设置。
 本站沿用现有身份入口，按当前身份显示开场文字。Film 开场使用 240 个托盘，在追光处切换到独立选中模型，
 第 26 秒开始用 1.2 秒将镜头、卡片高度、排距和光照过渡到档案总览，随后恢复 9×32 循环池。
-加载期间离屏预热阵列和详情材质。跳过开场仍直接进入总览，旧版仍在第 26 秒进入总览。打开详情与全文仍由读者操作。
+自然播放时，最后 360 ms 收起取景标记、字幕和横线。总览在原定时刻开放操作，分隔线展开、标题和导航淡入上移。
+跳过开场、关闭界面过渡或从详情返回时，不播放这段衔接。
+环境光遮蔽的投影随镜头一起过渡，避免切换布局时阴影突然变深。加载期间离屏预热阵列、光墙、阴影、选中卡片和详情材质。切换到总览时，尺寸和像素比未变就复用画布与后处理缓冲区。
+跳过开场仍直接进入总览，旧版仍在第 26 秒进入总览。打开详情与全文仍由读者操作。
 
 - [五份网页导出物](../src/assets/visit/) 来自 LBEILC，分发范围见[上游说明](https://github.com/LBEILC/RhineLabUI/blob/928aed6/verification/FILM-TO-WEB.md)。
   默认加载 `visit-lighting.bin`、`visit-rotors.bin`、`visit-stock.json` 和 `visit-hero.json`。
@@ -178,6 +181,11 @@ git remote -v
 - `npm run check:film` 校验模型、光学数据和动画曲线，`npm run check:render-browser` 验证开场和交互阵列交接。
   执行 `npm run prepare:assets` 和 `npm run dev:reference` 后访问 `/reference/film-review.html`，
   可逐帧比较两版。对照页允许查看 26 秒后的镜头，只供开发环境使用。
+- 执行 `npm run build` 后用 `npm run measure:boot` 在本机 Chromium 以 1436 × 945 视口连续播放三轮访客开场。
+  逐帧数据写入 `.tools/boot/<时间戳>/`，汇总覆盖阵列揭示（F665–690）、单卡出现（F750–770）和
+  总览交接（前 360 ms 至后 1 秒）。帧号来自 25 fps 的影片时间轴，帧间隔取自浏览器的
+  `requestAnimationFrame`。超过 25 ms 的次数按 60 Hz 环境解读。WebGL 编译、链接及存储调用次数只说明
+  这些工作何时发生，不能直接换算为 GPU 耗时。对照时使用相同设备、浏览器和画质，避免并行运行渲染测试。
 
 ## 8. 同步锚点与记录
 
