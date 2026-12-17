@@ -49,10 +49,17 @@ export function resizeQuality(
     devicePixelRatio,
     renderer.capabilities.maxTextureSize,
   );
-  renderer.setPixelRatio(dimensions.ratio);
-  renderer.setSize(width, height);
-  composer.setPixelRatio(dimensions.ratio);
-  composer.setSize(width, height);
+  // 布局从 opening 切到 desktop 时尺寸可以完全相同。重复 setSize
+  // 会清空画布，并让后处理通道在全尺寸和取整后的尺寸之间来回切换。
+  const size = renderer.getSize(new THREE.Vector2());
+  if (renderer.getPixelRatio() !== dimensions.ratio) {
+    renderer.setPixelRatio(dimensions.ratio);
+    composer.setPixelRatio(dimensions.ratio);
+  }
+  if (size.x !== width || size.y !== height) {
+    renderer.setSize(width, height);
+    composer.setSize(width, height);
+  }
   renderer.transmissionResolutionScale = quality.transmission;
   host.dataset.renderQuality = JSON.stringify({
     ...dimensions,

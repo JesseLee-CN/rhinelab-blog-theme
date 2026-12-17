@@ -711,6 +711,9 @@ button {
 .back-button:hover {
   color: #946b3c;
 }
+[data-visit-stock="true"][data-layout="desktop"] .back-button {
+  top: 239px;
+}
 .object-caption {
   position: absolute;
   left: 60px;
@@ -1521,13 +1524,22 @@ button {
 .loading {
   position: absolute;
   inset: 0;
-  background: #e8e5e1;
+  /* Match the viewport that supplies the foreground, including on reload. */
+  background-color: inherit;
+  --entry-muted: #54534b;
+  --entry-rule: #706e63;
+  --entry-track: #bab3a5;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-direction: column;
   z-index: 50;
   transition: opacity 0.6s;
+}
+[data-dark-surface="true"] .loading {
+  --entry-muted: var(--theme-muted);
+  --entry-rule: var(--theme-muted);
+  --entry-track: var(--theme-line);
 }
 .loading.loaded {
   opacity: 0;
@@ -1541,16 +1553,17 @@ button {
 .loading-mark svg {
   width: 100%;
   height: 100%;
+  fill: currentColor;
 }
 .loading > span {
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 2px;
-  color: #888277;
+  color: var(--entry-muted);
 }
 .loading > i {
   width: 180px;
   height: 1px;
-  background: #bab3a5;
+  background: var(--entry-track);
   position: relative;
   margin-top: 20px;
   overflow: hidden;
@@ -1560,11 +1573,11 @@ button {
   position: absolute;
   inset: 0;
   width: 60px;
-  background: #414639;
+  background: currentColor;
   animation: loading 1.3s ease-in-out infinite;
 }
 .error-state {
-  width: 700px;
+  width: min(700px, 90vw);
   text-align: center;
 }
 .error-state strong {
@@ -1573,7 +1586,7 @@ button {
 .error-state p {
   font-size: 18px;
   line-height: 2;
-  color: #7c7568;
+  color: var(--entry-muted);
 }
 .error-state button {
   margin-top: 30px;
@@ -2235,4 +2248,108 @@ button {
 [data-mode="archive"] .boot,
 [data-mode="detail"] .boot {
   visibility: hidden;
+}
+
+/* Source-frame annotation layout, confined to the opt-in opening. */
+[data-film="true"][data-mode="boot"] .file-title span { display: none; }
+[data-film="true"][data-mode="boot"] .file-title {
+  position: absolute;
+  top: 37px;
+  left: 3px;
+  font: 28px/32px "Rhine Novecento Bold", MiSans, sans-serif;
+  letter-spacing: 1.55px;
+  white-space: pre;
+}
+[data-film="true"][data-boot="array"] .file-title { left: 38px; letter-spacing: .25px; }
+[data-film="true"][data-mode="boot"] .callout-rule {
+  position: absolute;
+  inset: 129px 0 auto -28px;
+  margin: 0;
+  height: 2px;
+  transition: none;
+}
+[data-film="true"][data-mode="boot"] .callout-rule i { display:none; }
+[data-film="true"] #inspection-text {
+  font: 24px/26px "Rhine Novecento DemiBold", MiSans, sans-serif;
+  white-space: nowrap;
+}
+[data-film="true"] #inspection-text strong {
+  display: inline-block;
+  margin: 0 0 0 12px;
+  font: 24px/26px "Rhine Novecento Bold", MiSans, sans-serif;
+}
+[data-film="true"] #inspection-lines { stroke-width: 3.3; }
+[data-dark-surface="true"] [data-film="true"] #inspection-marks { fill: #ffe5b1; }
+[data-dark-surface="true"] [data-film="true"] #inspection-lines { stroke: #ffe5b1; }
+.film-finders { display: none; }
+[data-mode="boot"]:is([data-boot="select"], [data-boot="array"]) .film-finders:not([hidden]) {
+  display: block;
+  position: absolute;
+  left: -28px;
+  top: 1px;
+  width: 10px;
+  height: 10px;
+  background: currentColor;
+  box-shadow: 0 94px, 360px 0, 360px 94px, -502px 0, -502px 94px, -862px 0, -862px 94px;
+}
+[data-film="true"][data-layout="opening"] #inspection-text {
+  left: 62.5%;
+  top: calc(50% - 41px);
+}
+[data-film="true"][data-layout="opening"] .archive-callout { top: calc(50% - 69px); }
+[data-film="true"][data-layout="opening"][data-opening-portrait="true"] #inspection-text {
+  left: 50%;
+  top: calc(50% + 400px);
+  transform: translateX(-50%) scale(1.5);
+}
+/* The rack shader already computes the four gate falloffs in Window space. */
+[data-visit-lighting="true"][data-mode="boot"]:is([data-boot="array"], [data-boot="select"]) .scene-atmosphere {
+  opacity: calc(1 - var(--film-label-opacity, 1));
+  transition: none;
+}
+[data-visit-lighting="true"][data-boot="done"] .archive-atmosphere {
+  transition: none;
+}
+[data-film="true"][data-mode="boot"][data-boot="inspect"] .scene-atmosphere {
+  background:
+    linear-gradient(180deg,rgba(var(--theme-paper-rgb),.64),transparent 31%),
+    radial-gradient(ellipse at 48% 56%, transparent 40%, rgba(var(--theme-paper-rgb), .65) 84%);
+}
+
+/* 镜头落稳前撤去取景标记。总览从分隔线的方点展开，底部控件随后就位。 */
+[data-film="true"][data-boot="select"] :is(.archive-callout, .skip:hover),
+[data-mobile-boot="true"] .mobile-entry {
+  opacity: var(--film-label-opacity, 1);
+}
+[data-film="true"][data-boot="select"] .cinema-caption {
+  opacity: calc(.88 * var(--film-label-opacity, 1));
+}
+[data-film="true"][data-boot="select"] .skip:not(:hover) {
+  opacity: calc(.55 * var(--film-label-opacity, 1));
+}
+/* 小屏切换布局时角标会换位，退场时覆盖开场逐帧写入的行内透明度。 */
+[data-mobile-boot="true"] [data-boot="select"] :is(.brand, .powered) {
+  opacity: var(--film-label-opacity, 1) !important;
+}
+/* 选中档案后先排好列导航，交接时只需改变透明度和位移。 */
+[data-film="true"][data-mode="boot"][data-boot="select"] .column-navigation {
+  display: flex;
+  opacity: 0;
+}
+.film-arrival .archive-callout {
+  animation: archive-arrive .42s ease-out;
+}
+.film-arrival .callout-rule {
+  transform-origin: left;
+  transition-duration: .52s;
+}
+.film-arrival :is(.archive-counter, .archive-navigation, .column-navigation, .archive-hint) {
+  animation: archive-arrive .45s .09s ease-out backwards;
+}
+.film-arrival :is(.file-summary, .read-file) {
+  transition-delay: .14s;
+  transition-duration: .45s;
+}
+@keyframes archive-arrive {
+  from { opacity: 0; translate: 0 12px; }
 }

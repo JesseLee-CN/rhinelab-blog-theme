@@ -26,7 +26,7 @@ const PARTS = [
   { id: "carrier", label: "背板与框架", en: "CARRIER", depth: -2.05 },
 ] as const;
 
-type ModelSource = { model: THREE.Group; dispose: () => void; setClarity?: (value: number) => void };
+type ModelSource = { model: THREE.Group; dispose: () => void; setView?: (eyeZ: number) => void; setClarity?: (value: number, spread: number) => void };
 export class ModelViewer {
   private themeAmount = 0;
   setTheme(value: number) { this.themeAmount = value; }
@@ -570,7 +570,6 @@ export class ModelViewer {
       damp(this.clarity, this.targetClarity, 8, dt);
       if (Math.abs(this.clarity.value - this.targetClarity) < .0001 && Math.abs(this.clarity.velocity) < .001)
         this.clarity = { value: this.targetClarity, velocity: 0 };
-      this.source.setClarity?.(this.clarity.value);
       if (this.motion.viewerModelTransition) damp(this.spread, this.targetSpread, 5.5, dt);
       else this.spread = { value: this.targetSpread, velocity: 0 };
       if (
@@ -580,6 +579,7 @@ export class ModelViewer {
         this.spread = { value: this.targetSpread, velocity: 0 };
         this.setStatus(this.targetSpread ? "已拆解" : "已组装");
       }
+      this.source.setClarity?.(this.clarity.value, this.spread.value);
       for (const part of PARTS) {
         this.groups.get(part.id)!.position.z = part.depth * this.spread.value;
       }
@@ -605,6 +605,7 @@ export class ModelViewer {
     const objectDistance = this.camera.position.length();
     fog.near = Math.max(0, objectDistance - 1);
     fog.far = objectDistance + 12;
+    this.source?.setView?.(this.camera.position.z);
     if (this.quality.antialias === "smaa") this.pipeline.composer.render();
     else this.renderer.render(this.scene, this.camera);
     this.root.dataset.stats = JSON.stringify({

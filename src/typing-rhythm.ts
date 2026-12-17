@@ -1,3 +1,4 @@
+import { filmEnabled } from "./film-enabled.ts";
 import { bootMotion } from "./boot-motion";
 
 // The original 25 fps text reveal, including the first character of each field.
@@ -6,7 +7,7 @@ export const LEGACY_LABEL = "JOYCE MOORE";
 
 const SEGMENTS: ReadonlyArray<readonly [number, number]> = [
   [170, 187],
-  [282, 295],
+  [filmEnabled ? 281 : 282, filmEnabled ? 299 : 295],
   [320, 339],
   [367, 389],
   [423, 440],

@@ -20,6 +20,8 @@ npm run dev:blog        # 博客写作与预览
 npm run dev:lab         # 三维入口开发（地址以终端输出为准）
 ```
 
+三维入口默认使用 [Film 版](docs/UPSTREAM.md#73-film-网页版)。访问 `/lab/?film=0` 可对照旧版，选择仅对当前网址生效。
+
 构建与本地预览：
 
 ```bash
