@@ -125,6 +125,10 @@ export const ALLOWED_CLASSES: ReadonlySet<string> = new Set([
   "prose",
   "reader-prose",
   "table-scroll",
+  // Astro emits these classes on the footnote section, heading and return link.
+  "footnotes",
+  "sr-only",
+  "data-footnote-backref",
   "astro-code",
   "shiki",
   "github-dark",
